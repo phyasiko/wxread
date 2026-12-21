@@ -16,13 +16,19 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-22.04
-    # 按阅读次数动态估算超时：每次约 30 秒，另留 5 分钟给安装依赖、心跳提交与接口重试
-    timeout-minutes: ${{ fromJSON(vars.READ_NUM || 12) + 5 }}
+    timeout-minutes: 75  # 作业总上限：按最高 READ_NUM=60 计算约 65 分钟再留依赖安装余量
     environment: AutoRead  # 指定环境
 
     steps:
     - name: Checkout repository
       uses: actions/checkout@v4
+
+    # 阅读步骤超时 = READ_NUM（每次约 30 秒）+ 5 分钟重试余量，例如 12 -> 17 分钟，60 -> 65 分钟
+    - name: Calculate timeout
+      id: calc_timeout
+      run: echo "minutes=$(( ${READ_NUM:-12} + 5 ))" >> "$GITHUB_OUTPUT"
+      env:
+        READ_NUM: ${{ vars.READ_NUM }}
 
     - name: Set up Python
       uses: actions/setup-python@v5
@@ -36,6 +42,7 @@ jobs:
         pip install -r requirements.txt
 
     - name: Run reading script
+      timeout-minutes: ${{ fromJSON(steps.calc_timeout.outputs.minutes) }}
       env:
         WXREAD_CURL_BASH: ${{ secrets.WXREAD_CURL_BASH }}
         PUSH_METHOD: ${{ secrets.PUSH_METHOD }}
