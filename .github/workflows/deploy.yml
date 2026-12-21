@@ -16,17 +16,18 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-22.04
-    timeout-minutes: 75  # 作业总上限：按最高 READ_NUM=60 计算约 65 分钟再留依赖安装余量
+    timeout-minutes: 45  # 作业总上限：60 次阅读约 30 分钟 + 依赖安装与心跳提交余量
     environment: AutoRead  # 指定环境
 
     steps:
     - name: Checkout repository
       uses: actions/checkout@v4
 
-    # 阅读步骤超时 = READ_NUM（每次约 30 秒）+ 5 分钟重试余量，例如 12 -> 17 分钟，60 -> 65 分钟
+    # 阅读步骤超时 = READ_NUM 次 × 每次约 30 秒（÷2 分钟）+ 5 分钟余量
+    # 例如 READ_NUM=12 -> 6 分钟阅读 + 5 = 11 分钟；READ_NUM=60 -> 30 分钟 + 5 = 35 分钟
     - name: Calculate timeout
       id: calc_timeout
-      run: echo "minutes=$(( ${READ_NUM:-12} + 5 ))" >> "$GITHUB_OUTPUT"
+      run: echo "minutes=$(( ${READ_NUM:-12} / 2 + 5 ))" >> "$GITHUB_OUTPUT"
       env:
         READ_NUM: ${{ vars.READ_NUM }}
 
