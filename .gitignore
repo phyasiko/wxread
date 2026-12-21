@@ -1,0 +1,10 @@
+# Python cache files
+__pycache__/
+*.pyc
+
+# Local secrets / environment
+.env
+
+# Log files
+logs/
+*.log
