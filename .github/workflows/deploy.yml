@@ -16,7 +16,8 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-22.04
-    timeout-minutes: 20
+    # 按阅读次数动态估算超时：每次约 30 秒，另留 5 分钟给安装依赖、心跳提交与接口重试
+    timeout-minutes: ${{ fromJSON(vars.READ_NUM || 12) + 5 }}
     environment: AutoRead  # 指定环境
 
     steps:
