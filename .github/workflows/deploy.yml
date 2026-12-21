@@ -16,28 +16,33 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-22.04
-    timeout-minutes: 45  # 作业总上限：60 次阅读约 30 分钟 + 依赖安装与心跳提交余量
+    # 作业总超时不写死：GitHub 表达式不支持算术运算，无法在作业级计算 READ_NUM/2+10；
+    # 改为「阅读步骤动态超时（READ_NUM/2+5）+ 其余步骤小超时」，整次运行约 READ_NUM/2+6 分钟，控制在 READ_NUM/2+10 内
     environment: AutoRead  # 指定环境
 
     steps:
     - name: Checkout repository
+      timeout-minutes: 2
       uses: actions/checkout@v4
 
     # 阅读步骤超时 = READ_NUM 次 × 每次约 30 秒（÷2 分钟）+ 5 分钟余量
     # 例如 READ_NUM=12 -> 6 分钟阅读 + 5 = 11 分钟；READ_NUM=60 -> 30 分钟 + 5 = 35 分钟
     - name: Calculate timeout
       id: calc_timeout
+      timeout-minutes: 1
       run: echo "minutes=$(( ${READ_NUM:-12} / 2 + 5 ))" >> "$GITHUB_OUTPUT"
       env:
         READ_NUM: ${{ vars.READ_NUM }}
 
     - name: Set up Python
+      timeout-minutes: 3
       uses: actions/setup-python@v5
       with:
         python-version: '3.10'
         cache: 'pip'
 
     - name: Install dependencies
+      timeout-minutes: 4
       run: |
         python -m pip install --upgrade pip
         pip install -r requirements.txt
@@ -57,6 +62,7 @@ jobs:
     # GitHub 会在公开仓库连续 60 天无提交后自动停用定时工作流；
     # 即使阅读脚本失败也写入当天时间戳并提交，保证定时任务持续生效。
     - name: Keep scheduled workflow active
+      timeout-minutes: 3
       if: always()
       run: |
         date -u +"%Y-%m-%dT%H:%M:%SZ" > .github/heartbeat.txt
