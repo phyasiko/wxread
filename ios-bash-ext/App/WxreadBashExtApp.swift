@@ -1,22 +1,27 @@
 import SwiftUI
 import UIKit
 
-/// 优先直达「设置 → Safari 浏览器」，不可用时退回本 App 设置页。
+/// 直达「设置 → Safari 浏览器 → 扩展」；该 scheme 已真机确认可用，
+/// 前面加一层前置判断兜底：若首发系统拒绝则退回 Safari 根页面，最后兜到本 App 设置页。
 func openSafariSettings() {
-    tryOpenSettings(["App-prefs:root=SAFARI", "prefs:root=SAFARI"])
+    tryOpenSettings([
+        "prefs:root=SAFARI&path=WEB_EXTENSIONS",
+        "App-prefs:root=SAFARI&path=WEB_EXTENSIONS",
+        "prefs:root=SAFARI",
+    ], fallback: UIApplication.openSettingsURLString)
 }
 
-private func tryOpenSettings(_ schemes: [String]) {
+private func tryOpenSettings(_ schemes: [String], fallback: String) {
     guard let first = schemes.first, let url = URL(string: first) else {
-        if let fallback = URL(string: UIApplication.openSettingsURLString) {
-            UIApplication.shared.open(fallback)
+        if let fb = URL(string: fallback) {
+            UIApplication.shared.open(fb)
         }
         return
     }
     UIApplication.shared.open(url, options: [:]) { ok in
         if !ok {
             DispatchQueue.main.async {
-                tryOpenSettings(Array(schemes.dropFirst()))
+                tryOpenSettings(Array(schemes.dropFirst()), fallback: fallback)
             }
         }
     }
