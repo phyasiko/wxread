@@ -49,6 +49,14 @@
     return [];
   }
 
+  function getNamedCookie(name, storeId) {
+    var details = { url: WEREAD_URL, name: name };
+    if (storeId) details.storeId = storeId;
+    return api.cookies.get(details).then(function (c) {
+      return c || null;
+    }, function () { return null; });
+  }
+
   async function readCookies() {
     if (!api || !api.cookies) throw new Error("cookies API 不可用");
     var all = [];
@@ -68,7 +76,29 @@
       var c = all[j];
       if (c && c.name && !map.has(c.name)) map.set(c.name, c);
     }
+    // iOS 18 Safari 上 getAll 偶尔返回空：逐个用 cookies.get 兜底
+    if (getAllMissing(map).length) {
+      var storeIds = stores.length ? stores.map(function (s) { return s && s.id; }) : [null];
+      for (var n = 0; n < TEMPLATE_KEYS.length; n++) {
+        var key = TEMPLATE_KEYS[n];
+        if (map.has(key)) continue;
+        for (var m = 0; m < storeIds.length; m++) {
+          var one = await getNamedCookie(key, storeIds[m]);
+          if (one) { map.set(key, one); break; }
+        }
+      }
+    }
     return map;
+  }
+
+  function getAllMissing(map) {
+    var missing = [];
+    for (var i = 0; i < TEMPLATE_KEYS.length; i++) {
+      if (!map.has(TEMPLATE_KEYS[i])) missing.push(TEMPLATE_KEYS[i]);
+    }
+    if (!missing.length) return [];
+    // wr_pf / wr_skey 缺失不算阻断，只关心必需的两个
+    return REQUIRED.filter(function (k) { return !map.has(k); });
   }
 
   function buildRows() {
