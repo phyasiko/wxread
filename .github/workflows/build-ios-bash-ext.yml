@@ -1,0 +1,70 @@
+name: build-ios-bash-ext
+
+on:
+  push:
+    branches:
+      - ios-bash-ext
+    paths:
+      - "ios-bash-ext/**"
+      - ".github/workflows/build-ios-bash-ext.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        working-directory: ios-bash-ext
+        run: xcodegen generate
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Build (unsigned)
+        working-directory: ios-bash-ext
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -project WxreadBashExt.xcodeproj \
+            -scheme WxreadBashExt \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package unsigned IPA
+        working-directory: ios-bash-ext
+        run: |
+          set -euo pipefail
+          APP="$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name 'WxreadBashExt.app' | head -1)"
+          test -n "$APP"
+          rm -rf Payload
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qry WxreadBashExt-unsigned.ipa Payload
+          echo "---- IPA contents ----"
+          unzip -l WxreadBashExt-unsigned.ipa | head -80
+          echo "---- app bundle ----"
+          ls -la "$APP/PlugIns" || true
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: WxreadBashExt-unsigned-ipa
+          path: ios-bash-ext/WxreadBashExt-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14

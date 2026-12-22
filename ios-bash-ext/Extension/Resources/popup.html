@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>· ✦ ·</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+<main class="app">
+    <!-- 顶部纯按钮行：呼吸灯 + 监听 / 跳转 / 获取 / 复制（无底板） -->
+    <section class="top-card">
+      <div class="top-btn-row">
+        <span id="lampStatus" class="lamp-status" data-state="idle" role="status" aria-label="监听状态" title="监听状态">
+          <span class="lamp" aria-hidden="true"></span>
+        </span>
+        <button id="btnToggle" class="pill status-btn" data-state="idle" type="button" title="开始/停止监听">
+          <svg class="wave-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2.5 10h2.2l1.6-4.2 2.4 8.4 2.2-6.2 1.6 2h3"/></svg>
+          <span id="statusText">监听</span>
+        </button>
+        <button id="btnOpenWeread" class="pill jump-btn" type="button" title="跳转微信读书网页" aria-label="跳转微信读书网页">
+          <svg class="jump-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 3h6v6"/><path d="M17 3l-7 7"/><path d="M14.5 11v4.5a1 1 0 0 1-1 1H4.5a1 1 0 0 1-1-1V6.5a1 1 0 0 1 1-1H9"/></svg>
+          <span>跳转</span>
+        </button>
+        <button id="btnAuto" class="pill auto-btn" type="button" title="依次跳转 3 个阅读页获取 Bash" aria-label="获取">
+          <svg class="auto-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3v9"/><path d="M6.2 8.6L10 12.4l3.8-3.8"/><path d="M3.5 14.5v1.3a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1v-1.3"/></svg>
+          <span>获取</span>
+        </button>
+        <button id="btnCopy" class="pill copy-btn" type="button" disabled title="复制完整 Bash">
+          <svg class="copy-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8.5" rx="1.8"/><path d="M10.5 5.5V4.3a1.8 1.8 0 0 0-1.8-1.8H4.3a1.8 1.8 0 0 0-1.8 1.8v4.4a1.8 1.8 0 0 0 1.8 1.8h1.2"/></svg>
+          <span>复制</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- 自动依次跳转进度条（仅在获取流程进行中显示） -->
+    <div id="autoBar" class="auto-bar hidden" role="status" aria-live="polite"></div>
+
+    <!-- 比对标题区（固定，不随字段滚动） -->
+    <section id="compareHead" class="compare-head card">
+      <div class="card-head">
+        <h2>逐字段比对</h2>
+        <div class="head-right">
+          <span id="conclusionText" class="count-inline hidden"></span>
+          <button id="btnReveal" class="mini hidden" type="button">显示明文</button>
+          <span id="conclusionBadge" class="badge">等待捕获</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- 滚动内容区：Cookies / Headers 框架常驻，无数据时用 * 占位 -->
+    <div class="content" id="content">
+      <div id="compareCard" class="compare-card card">
+        <div id="fieldGroups" class="field-groups"></div>
+        <div id="warningList" class="warning-list hidden"></div>
+      </div>
+    </div>
+  </main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="parser.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

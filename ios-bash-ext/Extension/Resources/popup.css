@@ -1,0 +1,634 @@
+/* 色彩与桌面扩展一致；字体栈补充 iOS 系统字体（SF Pro / 苹方） */
+:root {
+  color-scheme: light dark;
+  --bg: #f3f3f3;
+  --card: #ffffff;
+  --card-border: rgba(0, 0, 0, 0.08);
+  --text: #242424;
+  --text-2: #616161;
+  --text-3: #8a8a8a;
+  --stroke: #e5e5e5;
+  --accent: #0f6cbd;
+  --ok: #0e700e;
+  --ok-bg: #dff6dd;
+  --warn: #9a5700;
+  --pill-bg: rgba(0, 0, 0, 0.06);
+  --scrollbar: rgba(0, 0, 0, 0.18);
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+  --mono: "SF Mono", ui-monospace, "Cascadia Mono", "Consolas", "SFMono-Regular", monospace;
+  --radius: 6px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #202020;
+    --card: #2b2b2b;
+    --card-border: rgba(255, 255, 255, 0.09);
+    --text: #f3f3f3;
+    --text-2: #bdbdbd;
+    --text-3: #8f8f8f;
+    --stroke: #3b3b3b;
+    --accent: #4cc2ff;
+    --ok: #6cbb6c;
+    --ok-bg: rgba(16, 124, 16, 0.22);
+    --warn: #ffb900;
+    --pill-bg: rgba(255, 255, 255, 0.08);
+    --scrollbar: rgba(255, 255, 255, 0.2);
+  }
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: var(--bg);
+}
+
+/* iOS 弹出层：宽度跟随弹层视口，不固定最小宽度，避免小屏横向溢出 */
+body {
+  font-family: var(--font);
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--text);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+  -webkit-text-size-adjust: 100%;
+  overflow: hidden;
+}
+
+.hidden {
+  display: none !important;
+}
+
+/* 整体：顶栏 + 比对标题固定，只有字段列表滚动；适配 iOS 弹层高度与安全区 */
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+  min-height: 430px;
+  max-height: 100dvh;
+  max-width: 520px;
+  margin: 0 auto;
+  overflow: hidden;
+  padding: max(10px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left));
+  background: var(--bg);
+  gap: 10px;
+}
+
+/* ---------- 卡片 ---------- */
+
+.card {
+  background: var(--card);
+  border: 1px solid var(--card-border);
+  border-radius: var(--radius);
+  padding: 12px;
+}
+
+/* ---------- 顶部区块：纯按钮行（呼吸灯 + 监听 / 跳转 / 获取 / 复制），不再有卡片底色 ---------- */
+
+/* 无底板：只是按钮行容器；左右不留内边距，胶囊与下方卡片左右齐平，上下留白收窄 */
+.top-card {
+  flex: 0 0 auto;
+  padding: 2px 0;
+}
+
+/* 呼吸灯贴最左侧，四个胶囊按钮均分其余宽度 */
+.top-btn-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.top-btn-row > .pill {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.top-btn-row > .lamp-status {
+  flex: 0 0 auto;
+}
+
+/* 胶囊按钮：淡边框 + 非常轻的底色 + 全圆角；iOS 触控高度略放宽到 30px */
+.pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0 9px;
+  border: 1px solid rgba(0, 0, 0, 0.09);
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.035);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.pill > span {
+  display: inline-flex;
+  align-items: center;
+  height: 100%;
+}
+
+@media (hover: hover) {
+  .pill:hover:not(:disabled) {
+    background: rgba(0, 0, 0, 0.07);
+  }
+}
+
+.pill:active:not(:disabled) {
+  background: rgba(0, 0, 0, 0.1);
+}
+
+.pill:focus,
+.pill:focus-visible {
+  outline: none;
+}
+
+.pill:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.jump-ico,
+.auto-ico,
+.wave-ico {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+
+.copy-ico {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+/* 呼吸灯：最左侧的纯圆形灯，无任何边框 / 底色 / 方框，不可点击；监听时绿色呼吸 + 外圈涟漪
+   左缘留 2px 内缩，与下方卡片左缘对齐但不压线 */
+.lamp-status {
+  display: inline-flex;
+  align-items: center;
+  height: 30px;
+  margin-left: 2px;
+  user-select: none;
+  pointer-events: none;
+}
+
+.lamp-status .lamp {
+  position: relative;
+  display: inline-block;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: #b6b6b6;
+  flex-shrink: 0;
+}
+
+.lamp-status .lamp::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: currentColor;
+  transform: translate(-50%, -50%) scale(1);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.lamp-status[data-state="listening"] .lamp {
+  background: var(--ok);
+  animation: breathe 1.6s ease-in-out infinite;
+}
+
+.lamp-status[data-state="listening"] .lamp::after {
+  background: var(--ok);
+  animation: ripple 1.6s ease-out infinite;
+}
+
+@keyframes breathe {
+  0%,
+  100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.86); }
+}
+
+@keyframes ripple {
+  0% { opacity: 0.55; transform: translate(-50%, -50%) scale(1); }
+  70% { opacity: 0; transform: translate(-50%, -50%) scale(2.4); }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(2.4); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lamp-status[data-state="listening"] .lamp,
+  .lamp-status[data-state="listening"] .lamp::after { animation: none; }
+}
+
+@media (prefers-color-scheme: dark) {
+  .pill {
+    border-color: rgba(255, 255, 255, 0.14);
+    background: rgba(255, 255, 255, 0.06);
+  }
+
+  .pill:active:not(:disabled) {
+    background: rgba(255, 255, 255, 0.16);
+  }
+
+  .lamp-status .lamp {
+    background: #8a8a8a;
+  }
+}
+
+@media (prefers-color-scheme: dark) and (hover: hover) {
+  .pill:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.12);
+  }
+}
+
+/* ---------- 自动依次跳转进度条 ---------- */
+
+.auto-bar {
+  flex: 0 0 auto;
+  margin-top: -4px;
+  padding: 6px 12px;
+  border-radius: var(--radius);
+  background: #e8f1fb;
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+@media (prefers-color-scheme: dark) {
+  .auto-bar {
+    background: #24415c;
+    color: #9fd0ff;
+  }
+}
+
+.auto-bar.is-done {
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+
+.auto-bar.is-error {
+  background: rgba(196, 49, 75, 0.12);
+  color: #c4314b;
+}
+
+/* ---------- 比对标题区（固定，不滚动） ---------- */
+
+.compare-head {
+  flex: 0 0 auto;
+}
+
+.card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.card-head h2 {
+  margin: 0;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.head-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 4px;
+  background: var(--pill-bg);
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.badge.ok {
+  color: var(--ok);
+  background: var(--ok-bg);
+}
+
+.badge.warn {
+  color: var(--warn);
+  background: rgba(154, 87, 0, 0.12);
+}
+
+.badge.bad {
+  color: #c4314b;
+  background: rgba(196, 49, 75, 0.12);
+}
+
+.mini {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  padding: 0 4px;
+  cursor: pointer;
+  border-radius: 4px;
+}
+
+.mini:hover {
+  background: var(--pill-bg);
+}
+
+@media (hover: none) {
+  .mini:hover { background: transparent; }
+}
+
+/* 次数小字：贴在标题行右下角 */
+.count-inline {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+/* ---------- 滚动内容区：只有字段列表滚动 ---------- */
+
+.content {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-bottom: max(10px, env(safe-area-inset-bottom));
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar) transparent;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+}
+
+.content::-webkit-scrollbar {
+  width: 6px;
+}
+
+.content::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.content::-webkit-scrollbar-thumb {
+  background: var(--scrollbar);
+  border-radius: 3px;
+}
+
+/* ---------- 比对字段列表：整体一个大卡片，分组头在卡片内吸顶不破功 ---------- */
+
+.compare-card {
+  padding: 0;
+}
+
+.field-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+/* 分组小标题吸顶：始终留在大卡片内部，左右不脱离外壳边框 */
+.field-group > .group-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text);
+  background: var(--card);
+  border-bottom: 1px solid var(--stroke);
+  user-select: none;
+}
+
+/* Cookies 分组标题重点显示：实色高亮，不透明 */
+.field-group > .group-head.is-focus {
+  background: #d9e9f7;
+  color: var(--accent);
+}
+
+@media (prefers-color-scheme: dark) {
+  .field-group > .group-head.is-focus {
+    background: #24415c;
+  }
+}
+
+/* 第一组贴合卡片顶圆角；后续组标题上方保留一条与字段行同格式的分隔线 */
+.field-group:first-child > .group-head {
+  border-radius: var(--radius) var(--radius) 0 0;
+}
+
+.field-group + .field-group > .group-head {
+  border-top: 1px solid var(--stroke);
+}
+
+.field-group > .group-head .gcount {
+  margin-left: auto;
+  font-weight: 400;
+  color: var(--text-2);
+}
+
+.field-row {
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--stroke);
+}
+
+.field-group .field-row:last-child {
+  border-bottom: 0;
+}
+
+/* 待机占位行：与真实字段行的字号、列宽完全一致（捕获前后不跳变）；
+   第二列靠左列出 10 个 *（左缘与捕获后的值对齐）；
+   第三列固定 32px 宽度，用淡色「待获取」标签占位 */
+.field-row.placeholder .ftag {
+  width: 32px;
+  height: 16px;
+  padding: 0 6px;
+  background: transparent;
+  color: var(--text-3);
+  opacity: 0.55;
+}
+
+.field-row.placeholder .fv {
+  text-align: left;
+}
+
+.field-row .fk {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  word-break: break-all;
+}
+
+.field-row .fv {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.field-row .ftag {
+  justify-self: start;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 4px;
+  white-space: nowrap;
+  color: var(--text-2);
+  background: var(--pill-bg);
+}
+
+.field-row.s-same .ftag {
+  color: var(--ok);
+}
+
+.field-row.s-bad .ftag {
+  color: #c4314b;
+  background: rgba(196, 49, 75, 0.12);
+}
+
+.field-row.s-bad .fk {
+  color: #c4314b;
+}
+
+.warning-list {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--stroke);
+  font-size: 11px;
+  color: var(--warn);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+/* ---------- Toast（操作结果提示）：白底卡片 + 绿色对勾，与整体 Fluent 风格一致 ----------
+   层级高于吸顶分组标题（z-index: 2），不会被 Cookies / Headers 标题或字段行盖住 */
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: max(16px, calc(env(safe-area-inset-bottom) + 10px));
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  width: max-content;
+  max-width: calc(100% - 24px);
+  min-height: 34px;
+  transform: translate(-50%, 10px);
+  padding: 7px 14px 7px 10px;
+  border: 1px solid var(--card-border);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.45;
+  text-align: left;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.14), 0 1px 2px rgba(0, 0, 0, 0.06);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s ease, transform 0.15s ease;
+}
+
+/* 左侧状态圆点：成功为绿色对勾，失败为红色感叹号 */
+.toast::before {
+  content: "✓";
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--ok-bg);
+  color: var(--ok);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.toast.is-error::before {
+  content: "!";
+  background: rgba(196, 49, 75, 0.14);
+  color: #c4314b;
+}
+
+.toast.show {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+/* ---------- 窄屏（iPhone 竖向）适配：收紧按钮内边距，避免文字被截断 ---------- */
+@media (max-width: 360px) {
+  .app {
+    padding-left: max(10px, env(safe-area-inset-left));
+    padding-right: max(10px, env(safe-area-inset-right));
+  }
+
+  .pill {
+    padding: 0 6px;
+    gap: 3px;
+    font-size: 11.5px;
+  }
+
+  .jump-ico,
+  .auto-ico,
+  .wave-ico {
+    width: 14px;
+    height: 14px;
+  }
+
+  .field-row {
+    grid-template-columns: 96px minmax(0, 1fr) auto;
+    gap: 6px;
+    padding: 6px 10px;
+  }
+}
