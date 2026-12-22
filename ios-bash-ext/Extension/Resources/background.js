@@ -745,6 +745,31 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     return true;
   }
 
+  // 轻量状态查询：只给悬浮球用（不带 captures / bash，减小消息体积）
+  if (msg.type === "state") {
+    enqueue(async () => {
+      const s = await getState();
+      await checkAutoFlow(s);
+      const st = await getState();
+      const a = st.auto || null;
+      sendResponse({
+        capturing: !!st.capturing,
+        auto: a
+          ? {
+              runId: a.runId || "",
+              total: a.urls.length,
+              index: a.index,
+              done: !!a.done,
+              phase: a.phase || "waiting",
+              error: a.error || "",
+              label: autoLabel(a),
+            }
+          : null,
+      });
+    });
+    return true;
+  }
+
   if (msg.type === "start") {
     enqueue(async () => {
       const s = await getState();
