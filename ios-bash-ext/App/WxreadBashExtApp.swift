@@ -46,7 +46,7 @@ struct ContentView: View {
             Text("微信读书 Bash")
                 .font(.title2.weight(.semibold))
 
-            Text("在 Safari 打开 weread.qq.com 并登录电脑版后，页面右侧会出现悬浮球 ✦，点开即可监听、依次获取 3 个阅读页、逐字段比对并复制完整 Bash（含 Cookie）。")
+            Text("在 Safari 打开 weread.qq.com 并登录电脑版后，页面右侧会出现悬浮球 ✦，点一下即可展开面板，监听、依次获取 3 个阅读页、逐字段比对并复制完整 Bash（含 Cookie）。")
                 .font(.callout)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)

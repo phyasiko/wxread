@@ -1,7 +1,9 @@
 /* global chrome */
 "use strict";
 
-const $ = (id) => document.getElementById(id);
+// 面板挂载根：独立 popup 用 document；页面内悬浮面板通过全局 __WXREAD_PANEL_ROOT__ 指到 Shadow DOM 根
+const PANEL_ROOT = (typeof globalThis !== "undefined" && globalThis.__WXREAD_PANEL_ROOT__) || document;
+const $ = (id) => PANEL_ROOT.getElementById(id);
 
 const MIN_COMPARE = 2; // 至少 2 次开始比对；不设强制上限，可一直累积
 
