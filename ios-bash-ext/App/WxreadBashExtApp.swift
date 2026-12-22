@@ -1,21 +1,33 @@
 import SwiftUI
 import UIKit
 
-/// 直达「设置 → Safari 浏览器 → 扩展」；该 scheme 已真机确认可用，
-/// 前面加一层前置判断兜底：若首发系统拒绝则退回 Safari 根页面，最后兜到本 App 设置页。
+/// 打开「设置 → Safari 浏览器 → 扩展」。
+/// 真机验证可行的私有 scheme：prefs:root=SAFARI&path=WEB_EXTENSIONS（不带 `?`，&path 属于路径）。
+/// 上一版跳不到扩展页，是因为 `URL(string:)` 把 &之后当成查询串（path 参数被拆掉），
+/// 这里用 `URL(string: encodingInvalidCharacters: false)` 原样保留整串，再逐级回退。
 func openSafariSettings() {
-    tryOpenSettings([
+    let schemes = [
         "prefs:root=SAFARI&path=WEB_EXTENSIONS",
-        "App-prefs:root=SAFARI&path=WEB_EXTENSIONS",
+        "App-Prefs:root=SAFARI&path=WEB_EXTENSIONS",
         "prefs:root=SAFARI",
-    ], fallback: UIApplication.openSettingsURLString)
+    ]
+    tryOpenSettings(schemes, fallback: UIApplication.openSettingsURLString)
+}
+
+private func buildSettingsURL(_ raw: String) -> URL? {
+    if let u = URL(string: raw, encodingInvalidCharacters: false), u.scheme != nil { return u }
+    return URL(string: raw)
 }
 
 private func tryOpenSettings(_ schemes: [String], fallback: String) {
-    guard let first = schemes.first, let url = URL(string: first) else {
+    guard let first = schemes.first else {
         if let fb = URL(string: fallback) {
             UIApplication.shared.open(fb)
         }
+        return
+    }
+    guard let url = buildSettingsURL(first) else {
+        tryOpenSettings(Array(schemes.dropFirst()), fallback: fallback)
         return
     }
     UIApplication.shared.open(url, options: [:]) { ok in
@@ -46,7 +58,7 @@ struct ContentView: View {
             Text("微信读书 Bash")
                 .font(.title2.weight(.semibold))
 
-            Text("在 Safari 打开 weread.qq.com 并登录电脑版后，页面右侧会出现悬浮球 ✦，点一下即可展开面板，监听、依次获取 3 个阅读页、逐字段比对并复制完整 Bash（含 Cookie）。")
+            Text("在 Safari 打开 weread.qq.com 并登录电脑版后，阅读页 / 书架页右侧会出现悬浮球 ✦，点一下即可展开面板，监听、依次获取 3 个阅读页、逐字段比对并复制完整 Bash（含 Cookie）。")
                 .font(.callout)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)

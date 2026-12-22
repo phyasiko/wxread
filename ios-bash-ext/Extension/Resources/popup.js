@@ -408,7 +408,6 @@ function render() {
 
   const nextState = capturing ? "listening" : "idle";
   $("btnToggle").dataset.state = nextState;
-  $("lampStatus").dataset.state = nextState;
 
   // 自动依次跳转进度条：进行中显示进度；全部成功的绿色提示条约 1.5 秒后自动收起
   // （等待超时的红色提示保留，便于排查）

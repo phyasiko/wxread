@@ -6,8 +6,9 @@
  *    定时器，避免 iOS 后台 service worker 被挂起后流程卡住）；
  * 3. 每次页面加载后询问后台是否正在等待本页，并在后台给出的 deadline 到点时
  *    上报超时（同样用页面里的计时器兜底）；
- * 4. 页面右下角注入液态玻璃悬浮球，点开在 Shadow DOM 内渲染面板（复用 popup.html/css/js），
- *    不用 iframe（iOS Safari 嵌套扩展页面会崩溃），点页面其他地方也不会被收起；
+ * 4. 仅在微信读书电脑版界面（/web、/web/... 路径）右下角注入液态玻璃悬浮球，点开在 Shadow DOM 内
+ *    渲染面板（复用 popup.html/css/js），不用 iframe（iOS Safari 嵌套扩展页面会崩溃），点页面其他地方
+ *    也不会被收起；其他页面不显示悬浮球；
  * 5. 非电脑版路径（手机版 / 根路径）自动切到电脑版书架，手机版没有登录入口。
  */
 (function () {
@@ -203,12 +204,59 @@
     });
   }
 
+  /* ---------- 悬浮球只在微信读书界面显示 ---------- */
+  // 微信读书「界面」= 电脑版路径（/web、/web/shelf、/web/reader/...、/web/book/...）。
+  // 本脚本只注入 weread.qq.com，这里按路径区分：手机版/根路径会被 ensurePcVersion 自动
+  // 切到电脑版书架，不显示悬浮球；其它路径（登录、活动页等）同样不显示。SPA 切换路径时重新判定。
+  function isWechatReadUi() {
+    try {
+      return isPcPath(location.pathname || "");
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function syncLauncherVisibility() {
+    if (!isTop) return;
+    if (typeof document === "undefined" || typeof document.getElementById !== "function") return;
+    var host = document.getElementById(HOST_ID);
+    if (isWechatReadUi()) {
+      if (!host) mountLauncher();
+    } else if (host) {
+      // 不在微信读书界面：收起并移除悬浮球
+      if (panelOpen) setPanelOpen(false);
+      if (host.parentNode) host.parentNode.removeChild(host);
+    }
+  }
+
+  function watchRouteChange() {
+    if (!isTop) return;
+    try {
+      window.addEventListener("popstate", syncLauncherVisibility);
+      window.addEventListener("hashchange", syncLauncherVisibility);
+      if (window.navigation && typeof window.navigation.addEventListener === "function") {
+        window.navigation.addEventListener("navigatesuccess", syncLauncherVisibility);
+      }
+    } catch (e) {}
+    // 用 setTimeout 自循环（有些环境/测试沙箱没有 setInterval）
+    function poll() {
+      syncLauncherVisibility();
+      setTimeout(poll, 800);
+    }
+    setTimeout(poll, 800);
+  }
+
   if (isTop) {
     if (!ensurePcVersion()) {
-      if (document.readyState === "loading") {
+      if (!isWechatReadUi()) {
+        // 非微信读书界面：不挂悬浮球；若之后 SPA 切到电脑版路径再挂
+        watchRouteChange();
+      } else if (document.readyState === "loading") {
         document.addEventListener("DOMContentLoaded", mountLauncher, { once: true });
+        watchRouteChange();
       } else {
         mountLauncher();
+        watchRouteChange();
       }
     }
   }
