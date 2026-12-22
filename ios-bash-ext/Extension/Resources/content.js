@@ -76,8 +76,6 @@
 
   var HOST_ID = "wxread-bash-ext-host";
 
-  // 悬浮球状态：idle（待机）/ listening（监听中）/ auto（自动获取中）/ done（已完成）/ error（失败）
-  var launcherState = { kind: "idle", text: "", sub: "" };
   // 自动流程成功后，悬浮球上的绿色提示保留一会儿再回到待机
   var launcherDoneTimer = null;
   var launcherDoneKey = "";

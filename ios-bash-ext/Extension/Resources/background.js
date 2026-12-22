@@ -121,6 +121,12 @@ function publicState(s) {
 }
 
 /* ---------- curl 生成 ---------- */
+// 输出格式与 Edge 版 wxread-bash-ext/background.js 的 buildBash 完全一致（逐行相同语义）：
+//   curl 'url' \
+//     -H 'Name: Value' \
+//     -b 'k=v; k2=v2' \
+//     --data-raw '...'
+// 每条 -H 单引号且冒号后一个空格，与 wxread 项目 config.py: convert() 的正则一致。
 
 function hasSingleQuote(v) {
   return String(v == null ? "" : v).indexOf("'") !== -1;
@@ -171,88 +177,77 @@ function cookieDomainOk(c) {
   return d === "" || d.indexOf("weread.qq.com") !== -1;
 }
 
-function cookiesGetAll(details, timeoutMs) {
+// 统一包装 chrome.* 调用：同时兼容 callback 与 Promise 两种签名，超时/报错返回 fallback
+// fn 接收 (done, fallback)，done(v) 传结果，fallback() 表示无结果
+function callChrome(fn, fallback, timeoutMs) {
   return new Promise((resolve) => {
     let done = false;
     let timer = null;
-    const finish = (list) => {
+    const finish = (v) => {
       if (done) return;
       done = true;
       if (timer) clearTimeout(timer);
-      resolve(Array.isArray(list) ? list : []);
+      resolve(v === undefined ? fallback : v);
     };
-    timer = setTimeout(() => finish([]), timeoutMs || 800);
+    timer = setTimeout(() => finish(fallback), timeoutMs || 800);
     try {
-      if (!chrome.cookies || !chrome.cookies.getAll) {
-        finish([]);
+      if (typeof fn !== "function") {
+        finish(fallback);
         return;
       }
-      const maybe = chrome.cookies.getAll(details, (list) => {
-        if (chrome.runtime && chrome.runtime.lastError) finish([]);
-        else finish(list);
-      });
+      const maybe = fn(finish, () => finish(fallback));
       if (maybe && typeof maybe.then === "function") {
-        maybe.then(finish).catch(() => finish([]));
+        maybe.then((v) => finish(v === undefined || v === null ? fallback : v)).catch(() => finish(fallback));
       }
     } catch (e) {
-      finish([]);
+      finish(fallback);
     }
   });
+}
+
+function cookiesGetAll(details, timeoutMs) {
+  return callChrome(
+    (done, fail) => {
+      if (!chrome.cookies || !chrome.cookies.getAll) return done([]);
+      const maybe = chrome.cookies.getAll(details, (list) => {
+        if (chrome.runtime && chrome.runtime.lastError) return fail();
+        done(Array.isArray(list) ? list : []);
+      });
+      return maybe && typeof maybe.then === "function" ? maybe.then((list) => (Array.isArray(list) ? list : [])) : maybe;
+    },
+    [],
+    timeoutMs
+  );
 }
 
 function cookiesGet(details, timeoutMs) {
-  return new Promise((resolve) => {
-    let done = false;
-    let timer = null;
-    const finish = (c) => {
-      if (done) return;
-      done = true;
-      if (timer) clearTimeout(timer);
-      resolve(c || null);
-    };
-    timer = setTimeout(() => finish(null), timeoutMs || 800);
-    try {
-      if (!chrome.cookies || !chrome.cookies.get) {
-        finish(null);
-        return;
-      }
+  return callChrome(
+    (done, fail) => {
+      if (!chrome.cookies || !chrome.cookies.get) return done(null);
       const maybe = chrome.cookies.get(details, (c) => {
-        if (chrome.runtime && chrome.runtime.lastError) finish(null);
-        else finish(c);
+        if (chrome.runtime && chrome.runtime.lastError) return fail();
+        done(c || null);
       });
-      if (maybe && typeof maybe.then === "function") {
-        maybe.then(finish).catch(() => finish(null));
-      }
-    } catch (e) {
-      finish(null);
-    }
-  });
+      return maybe && typeof maybe.then === "function" ? maybe.then((c) => c || null) : maybe;
+    },
+    null,
+    timeoutMs
+  );
 }
 
 function cookieStores() {
-  return new Promise((resolve) => {
-    let done = false;
-    let timer = null;
-    const finish = (list) => {
-      if (done) return;
-      done = true;
-      if (timer) clearTimeout(timer);
-      resolve(Array.isArray(list) ? list : []);
-    };
-    timer = setTimeout(() => finish([]), 800);
-    try {
-      if (!chrome.cookies || !chrome.cookies.getAllCookieStores) {
-        finish([]);
-        return;
-      }
-      const maybe = chrome.cookies.getAllCookieStores((list) => finish(list));
-      if (maybe && typeof maybe.then === "function") {
-        maybe.then(finish).catch(() => finish([]));
-      }
-    } catch (e) {
-      finish([]);
-    }
-  });
+  return callChrome(
+    (done, fail) => {
+      if (!chrome.cookies || !chrome.cookies.getAllCookieStores) return done([]);
+      const maybe = chrome.cookies.getAllCookieStores((list) => {
+        if (chrome.runtime && chrome.runtime.lastError) return fail();
+        done(Array.isArray(list) ? list : []);
+      });
+      return maybe && typeof maybe.then === "function" ? maybe.then((list) => (Array.isArray(list) ? list : [])) : maybe;
+    },
+    [],
+    800
+  );
 }
 
 function addCookiePairs(map, str) {
@@ -495,55 +490,35 @@ function samePage(a, b) {
   return !!x && !!y && (x === y || x.indexOf(y) === 0 || y.indexOf(x) === 0);
 }
 
+function tabCall(fn, args, fallback) {
+  return callChrome(
+    (done, fail) => {
+      const maybe = fn.apply(chrome.tabs, args.concat([(v) => {
+        if (chrome.runtime && chrome.runtime.lastError) return fail();
+        done(v);
+      }]));
+      return maybe && typeof maybe.then === "function" ? maybe.then((v) => v) : maybe;
+    },
+    fallback,
+    800
+  );
+}
+
 function tabUpdate(id, url) {
-  return new Promise((resolve) => {
-    try {
-      if (!chrome.tabs || !chrome.tabs.update || id == null) return resolve(null);
-      const maybe = chrome.tabs.update(id, { url: url, active: true }, (tab) => {
-        if (chrome.runtime && chrome.runtime.lastError) return resolve(null);
-        resolve(tab || null);
-      });
-      if (maybe && typeof maybe.then === "function") {
-        maybe.then((tab) => resolve(tab || null)).catch(() => resolve(null));
-      }
-    } catch (e) {
-      resolve(null);
-    }
-  });
+  if (id == null || !chrome.tabs || !chrome.tabs.update) return Promise.resolve(null);
+  return tabCall(chrome.tabs.update, [id, { url: url, active: true }], null);
 }
 
 function tabCreate(url) {
-  return new Promise((resolve) => {
-    try {
-      if (!chrome.tabs || !chrome.tabs.create) return resolve(null);
-      const maybe = chrome.tabs.create({ url: url, active: true }, (tab) => {
-        if (chrome.runtime && chrome.runtime.lastError) return resolve(null);
-        resolve(tab || null);
-      });
-      if (maybe && typeof maybe.then === "function") {
-        maybe.then((tab) => resolve(tab || null)).catch(() => resolve(null));
-      }
-    } catch (e) {
-      resolve(null);
-    }
-  });
+  if (!chrome.tabs || !chrome.tabs.create) return Promise.resolve(null);
+  return tabCall(chrome.tabs.create, [{ url: url, active: true }], null);
 }
 
 function tabQueryActive() {
-  return new Promise((resolve) => {
-    try {
-      if (!chrome.tabs || !chrome.tabs.query) return resolve(null);
-      const maybe = chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-        if (chrome.runtime && chrome.runtime.lastError) return resolve(null);
-        resolve(Array.isArray(tabs) && tabs[0] ? tabs[0] : null);
-      });
-      if (maybe && typeof maybe.then === "function") {
-        maybe.then((tabs) => resolve(Array.isArray(tabs) && tabs[0] ? tabs[0] : null)).catch(() => resolve(null));
-      }
-    } catch (e) {
-      resolve(null);
-    }
-  });
+  if (!chrome.tabs || !chrome.tabs.query) return Promise.resolve(null);
+  return tabCall(chrome.tabs.query, [{ active: true, currentWindow: true }], []).then((tabs) =>
+    Array.isArray(tabs) && tabs[0] ? tabs[0] : null
+  );
 }
 
 // 优先在当前微信读书标签页打开；否则新开一个标签页
