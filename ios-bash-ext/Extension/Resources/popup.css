@@ -91,7 +91,7 @@ body {
   padding: 12px;
 }
 
-/* ---------- 顶部区块：纯按钮行（呼吸灯 + 监听 / 获取 / 复制），不再有卡片底色 ---------- */
+/* ---------- 顶部区块：纯按钮行（呼吸灯 + 监听 / 跳转 / 获取 / 复制），不再有卡片底色 ---------- */
 
 /* 无底板：只是按钮行容器；左右不留内边距，胶囊与下方卡片左右齐平，上下留白收窄 */
 .top-card {
@@ -99,7 +99,7 @@ body {
   padding: 2px 0;
 }
 
-/* 呼吸灯贴最左侧，胶囊按钮均分其余宽度 */
+/* 呼吸灯贴最左侧，四个胶囊按钮均分其余宽度 */
 .top-btn-row {
   display: flex;
   align-items: center;
@@ -162,6 +162,7 @@ body {
   cursor: default;
 }
 
+.jump-ico,
 .auto-ico,
 .wave-ico {
   width: 15px;
@@ -618,6 +619,7 @@ body {
     font-size: 11.5px;
   }
 
+  .jump-ico,
   .auto-ico,
   .wave-ico {
     width: 14px;

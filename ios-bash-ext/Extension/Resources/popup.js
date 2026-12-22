@@ -546,6 +546,15 @@ $("btnCopy").addEventListener("click", async () => {
   await copyText(last.bash, "已复制完整 Bash（含 Cookie）");
 });
 
+$("btnOpenWeread").addEventListener("click", () => {
+  const url = "https://weread.qq.com/web/shelf";
+  try {
+    chrome.tabs.create({ url });
+  } catch (e) {
+    window.open(url, "_blank");
+  }
+});
+
 $("btnAuto").addEventListener("click", () => {
   // 获取：依次跳转 3 个阅读页，每页检测到成功捕获（succ=1 且带 synckey）后自动跳下一个
   act(
