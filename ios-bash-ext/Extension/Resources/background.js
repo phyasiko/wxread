@@ -795,6 +795,37 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     return true;
   }
 
+  // 悬浮球点击：直接弹出 Safari 原生的扩展弹窗（popup.html）。
+  // content script 不能直接调用 action API，所以由后台调 chrome.action.openPopup()；
+  // 旧系统/Safari 不支持或被拒时回 ok:false，前端回退到页内面板。
+  if (msg.type === "openActionPopup") {
+    (function () {
+      try {
+        var actionApi =
+          (typeof chrome !== "undefined" && chrome.action) ||
+          (typeof browser !== "undefined" && browser.action) ||
+          null;
+        if (!actionApi || typeof actionApi.openPopup !== "function") {
+          sendResponse({ ok: false, error: "openPopup unsupported" });
+          return;
+        }
+        var p = actionApi.openPopup();
+        if (p && typeof p.then === "function") {
+          p.then(function () {
+            sendResponse({ ok: true });
+          }).catch(function (err) {
+            sendResponse({ ok: false, error: String(err) });
+          });
+        } else {
+          sendResponse({ ok: true });
+        }
+      } catch (e) {
+        sendResponse({ ok: false, error: String(e) });
+      }
+    })();
+    return true;
+  }
+
   if (msg.type === "start") {
     enqueue(async () => {
       const s = await getState();

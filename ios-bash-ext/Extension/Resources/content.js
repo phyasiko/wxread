@@ -6,9 +6,10 @@
  *    定时器，避免 iOS 后台 service worker 被挂起后流程卡住）；
  * 3. 每次页面加载后询问后台是否正在等待本页，并在后台给出的 deadline 到点时
  *    上报超时（同样用页面里的计时器兜底）；
- * 4. 仅在微信读书电脑版界面（/web、/web/... 路径）右下角注入圆形液态玻璃悬浮球（同时显示自动获取进度/完成状态），
- *    点开在 Shadow DOM 内渲染面板（复用 popup.html/css/js），不用 iframe（iOS Safari 嵌套扩展页面会崩溃）；
- *    面板外有一层透明遮罩，点遮罩关闭面板；其他页面不显示悬浮球；
+ * 4. 仅在微信读书电脑版界面（/web、/web/... 路径）右下角注入液态玻璃悬浮球（同时显示自动获取进度/完成状态），
+ *    点一下经由后台调 chrome.action.openPopup() 直接弹出 Safari 原生的扩展弹窗（popup.html）；
+ *    仅当系统不支持/openPopup 被拒绝时，回退到 Shadow DOM 内渲染的页内面板（带透明遮罩，点遮罩关闭）；
+ *    其他页面不显示悬浮球；
  * 5. 非电脑版路径（手机版 / 根路径）自动切到电脑版书架，手机版没有登录入口。
  */
 (function () {
@@ -45,6 +46,14 @@
     }
   }
 
+  // 让后台调 chrome.action.openPopup()，直接弹 Safari 原生的扩展弹窗（popup.html）。
+  // content script 不能直接调 action API，必须经由 background；失败时回调 false 由调用方兜底。
+  function openActionPopup(cb) {
+    send({ type: "openActionPopup" }).then(function (res) {
+      cb(!!(res && res.ok));
+    });
+  }
+
   /* ---------- 微信读书默认电脑版（手机版没有登录入口） ---------- */
 
   function isPcPath(pathname) {
@@ -78,30 +87,50 @@
   var launcherDoneTimer = null;
   var launcherDoneKey = "";
 
-  // 悬浮球与其容器独立一个 shadow root：点一下开合面板；同时是状态显示器
+  // 悬浮球使用「液态玻璃」样式（用户提供的 #vgl-btn 参考样式）：
+  // 56px 正圆、半透明玻璃底 + 高光、按下缩放 .88；同时作为状态显示器（1/2/3、完成变绿、失败变红）。
+  // 点一下由后台调 chrome.action.openPopup() 直接弹出 Safari 原生扩展弹窗（popup.html）；
+  // 仅当系统不支持/被拒绝时才回退到页内面板。
   var FAB_HTML =
     '<style>' +
-    '.fab{position:fixed;right:calc(14px + env(safe-area-inset-right));bottom:calc(92px + env(safe-area-inset-bottom));' +
-    'width:52px;height:52px;margin:0;padding:0;box-sizing:border-box;border-radius:50%;border:1px solid rgba(255,255,255,.62);' +
-    'background:rgba(255,255,255,.42);-webkit-backdrop-filter:blur(22px) saturate(180%);backdrop-filter:blur(22px) saturate(180%);' +
-    'box-shadow:0 8px 24px rgba(0,0,0,.22),inset 0 1px 0 rgba(255,255,255,.72);color:#1c1c1e;' +
-    'font:700 20px/1 -apple-system,"SF Pro Text","PingFang SC",sans-serif;display:flex;align-items:center;justify-content:center;' +
-    'cursor:pointer;-webkit-tap-highlight-color:transparent;transition:transform .16s ease,background .16s ease,color .16s ease;z-index:2147483647}' +
-    '.fab:active{transform:scale(.94)}' +
-    '.fab.open{background:rgba(255,255,255,.88)}' +
-    '.fab .t{display:block;line-height:1}' +
-    '.fab .dot{display:none;width:13px;height:13px;border-radius:50%;background:#8a8a8a}' +
-    '.fab[data-kind="listening"] .dot{display:block;background:#1f9d55}' +
-    '.fab[data-kind="listening"] .t{display:none}' +
-    '.fab[data-kind="auto"] .t{font-size:21px;font-weight:800;color:#0f6cbd}' +
-    '.fab[data-kind="auto"]{border-color:rgba(47,127,216,.55)}' +
-    '.fab[data-kind="done"]{background:#1f9d55;border-color:rgba(255,255,255,.5)}' +
-    '.fab[data-kind="done"] .t{display:none}' +
-    '.fab[data-kind="error"]{background:#c4314b;border-color:rgba(255,255,255,.5)}' +
-    '.fab[data-kind="error"] .t{display:block;color:#fff}' +
+    '.fab{position:fixed;right:calc(16px + env(safe-area-inset-right));bottom:calc(92px + env(safe-area-inset-bottom));' +
+    'width:56px;height:56px;box-sizing:border-box;padding:0;margin:0;border-radius:50%;z-index:2147483647;' +
+    'display:flex;align-items:center;justify-content:center;cursor:pointer;color:#1a1b20;' +
+    '-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none;overflow:hidden;isolation:isolate;' +
+    'border:.5px solid rgba(255,255,255,.40);' +
+    'background:radial-gradient(120% 120% at 30% 8%,rgba(255,255,255,.52),rgba(255,255,255,.04) 58%,rgba(255,255,255,.16)),' +
+    'linear-gradient(150deg,rgba(255,255,255,.20),rgba(255,255,255,.02) 50%,rgba(255,255,255,.12));' +
+    '-webkit-backdrop-filter:blur(13px) saturate(160%);backdrop-filter:blur(13px) saturate(160%);' +
+    'box-shadow:inset 0 1px 1px rgba(255,255,255,.60),inset 0 -1px 2px rgba(255,255,255,.22),0 8px 20px -8px rgba(0,0,0,.38),0 2px 6px rgba(0,0,0,.10);' +
+    'transition:transform .18s ease,box-shadow .25s ease,color .25s ease}' +
+    '.fab::before{content:"";position:absolute;inset:0;border-radius:50%;pointer-events:none;' +
+    'background:linear-gradient(180deg,rgba(255,255,255,.30) 0%,rgba(255,255,255,.04) 42%,rgba(255,255,255,0) 66%),' +
+    'radial-gradient(60% 40% at 50% 102%,rgba(255,255,255,.22),transparent 72%)}' +
+    '.fab:active{transform:scale(.88)}' +
+    '.fab.vgl-ok{color:#0b6b3a;' +
+    'background:radial-gradient(120% 120% at 30% 8%,rgba(255,255,255,.52),rgba(255,255,255,.04) 58%,rgba(255,255,255,.18)),' +
+    'linear-gradient(150deg,rgba(56,216,124,.46),rgba(18,160,88,.54) 50%,rgba(52,200,116,.42));' +
+    'box-shadow:inset 0 1px 1px rgba(255,255,255,.6),0 8px 24px -8px rgba(0,180,90,.5),0 2px 6px rgba(0,0,0,.10)}' +
+    '.fab.vgl-err{color:#a1121f;' +
+    'box-shadow:inset 0 1px 1px rgba(255,255,255,.6),0 8px 24px -8px rgba(255,60,60,.45),0 2px 6px rgba(0,0,0,.10)}' +
+    '.fab .vgl-icon{display:flex;align-items:center;justify-content:center;position:relative;z-index:3;line-height:0}' +
+    '.fab .vgl-icon svg{display:block}' +
+    '.fab .vgl-num{display:none;font:700 19px/1 -apple-system,"SF Pro Text","PingFang SC",sans-serif}' +
+    '.fab .vgl-dot{display:none;width:14px;height:14px;border-radius:50%;background:#1f9d55;box-shadow:0 0 0 3px rgba(31,157,85,.22)}' +
+    '.fab[data-kind="listening"] .vgl-svg{display:none}' +
+    '.fab[data-kind="listening"] .vgl-dot{display:block}' +
+    '.fab[data-kind="auto"] .vgl-svg{display:none}' +
+    '.fab[data-kind="auto"] .vgl-num{display:block;color:#0f6cbd}' +
+    '.fab[data-kind="error"] .vgl-svg{display:none}' +
+    '.fab[data-kind="error"] .vgl-num{display:block}' +
     '</style>' +
-    '<button class="fab" type="button" data-kind="idle" aria-label="打开微信读书 Bash 面板" title="微信读书 Bash">' +
-    '<span class="dot" aria-hidden="true"></span><span class="t">✦</span></button>';
+    '<button class="fab" type="button" data-kind="idle" aria-label="打开微信读书 Bash 弹窗" title="微信读书 Bash">' +
+    '<span class="vgl-icon" aria-hidden="true">' +
+    '<svg class="vgl-svg" viewBox="0 0 24 24" width="25" height="25" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">' +
+    '<path d="M11 3.5l1.7 4.6 4.6 1.7-4.6 1.7L11 16.1l-1.7-4.6L4.7 9.8l4.6-1.7L11 3.5z"/>' +
+    '<path d="M18.2 14.2l.9 2.4 2.4.9-2.4.9-.9 2.4-.9-2.4-2.4-.9 2.4-.9.9-2.4z"/></svg>' +
+    '<span class="vgl-num"></span><span class="vgl-dot"></span>' +
+    '</span></button>';
 
   // 面板容器：定位在屏幕底部，内部是独立的 shadow root，避免被页面样式污染
   function createPanelHost() {
@@ -271,7 +300,10 @@
     fab.addEventListener("click", function (e) {
       e.preventDefault();
       e.stopPropagation();
-      setPanelOpen(!panelOpen);
+      // 点一下直接呼出 Safari 原生扩展弹窗（popup.html）；拿不到/被系统拒绝时才回退到页内面板
+      openActionPopup(function (ok) {
+        if (!ok) setPanelOpen(!panelOpen);
+      });
     });
     // 首次挂载后立刻按当前状态刷新一次（比如刷新页面后自动流程还在进行）
     refreshLauncherState();
@@ -294,10 +326,10 @@
     var rootEl = document.getElementById(HOST_ID);
     var btn = rootEl && rootEl.shadowRoot && rootEl.shadowRoot.querySelector(".fab");
     if (!btn) return;
-    var t = btn.querySelector(".t");
+    var t = btn.querySelector(".vgl-num");
     var kind = "idle";
-    var text = "\u2726"; // ✦
-    var label = "打开微信读书 Bash 面板";
+    var text = "";
+    var label = "打开微信读书 Bash 弹窗";
     var a = st && st.auto;
     var capturing = !!(st && st.capturing);
 
@@ -332,6 +364,8 @@
     }
 
     btn.setAttribute("data-kind", kind);
+    btn.classList.toggle("vgl-ok", kind === "done");
+    btn.classList.toggle("vgl-err", kind === "error");
     if (t) t.textContent = text;
     btn.setAttribute("aria-label", label);
   }
