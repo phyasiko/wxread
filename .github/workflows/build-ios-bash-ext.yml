@@ -52,6 +52,16 @@ jobs:
           set -euo pipefail
           APP="$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name 'WxreadBashExt.app' | head -1)"
           test -n "$APP"
+          # Xcode 的 CopyPNGFile 会把 Resources/icons/*.png 扁平化拷到 appex 根目录，
+          # 而 manifest.json 引用的是 icons/iconXX.png，这里按 manifest 的目录结构补回。
+          APPEX="$APP/PlugIns/WxreadBashExtExtension.appex"
+          test -d "$APPEX"
+          rm -rf "$APPEX/icons"
+          mkdir -p "$APPEX/icons"
+          for f in Extension/Resources/icons/*.png; do
+            cp "$f" "$APPEX/icons/$(basename "$f")"
+          done
+          rm -f "$APPEX"/icon16.png "$APPEX"/icon19.png "$APPEX"/icon32.png "$APPEX"/icon38.png "$APPEX"/icon48.png "$APPEX"/icon64.png "$APPEX"/icon96.png "$APPEX"/icon128.png "$APPEX"/icon256.png "$APPEX"/icon512.png
           rm -rf Payload
           mkdir -p Payload
           cp -R "$APP" Payload/
@@ -60,6 +70,8 @@ jobs:
           unzip -l WxreadBashExt-unsigned.ipa | head -80
           echo "---- app bundle ----"
           ls -la "$APP/PlugIns" || true
+          echo "---- icons ----"
+          ls -la "$APPEX/icons" || true
 
       - name: Upload unsigned IPA
         uses: actions/upload-artifact@v4
