@@ -20,14 +20,14 @@ targets:
         PRODUCT_NAME: WxreadBashExt
         PRODUCT_BUNDLE_IDENTIFIER: com.phyasiko.wxreadbashext
         GENERATE_INFOPLIST_FILE: YES
-        INFOPLIST_KEY_CFBundleDisplayName: "微信读书 Bash"
+        INFOPLIST_KEY_CFBundleDisplayName: "Build Bash"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations: "UIInterfaceOrientationPortrait"
         TARGETED_DEVICE_FAMILY: "1,2"
-        MARKETING_VERSION: "1.0.8"
+        MARKETING_VERSION: "1.1.0"
         CURRENT_PROJECT_VERSION: "1"
   WxreadBashExtExtension:
     type: app-extension
@@ -45,7 +45,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.phyasiko.wxreadbashext.extension
         INFOPLIST_FILE: Extension/Info.plist
         GENERATE_INFOPLIST_FILE: NO
-        MARKETING_VERSION: "1.0.8"
+        MARKETING_VERSION: "1.1.0"
         CURRENT_PROJECT_VERSION: "1"
         SKIP_INSTALL: NO
 schemes:

@@ -28,7 +28,7 @@ const DEFAULT_STATE = {
   capturing: false,
   pending: [],
   captures: [],
-  // 弹出面板（扩展页面）里读到的 Cookie，后台 cookies 接口拿不到 HttpOnly 时兜底
+  // 扩展弹窗页面里读到的 Cookie，后台 cookies 接口拿不到 HttpOnly 时兜底
   jar: [],
   // 自动依次跳转流程：{ runId, urls, index, tabId, phase, deadline, error, done, lastReopenAt }
   auto: null,
@@ -52,20 +52,6 @@ async function getState() {
     cachedState = Object.assign({}, DEFAULT_STATE, got[STORAGE_KEY] || {});
   } catch (e) {
     cachedState = Object.assign({}, DEFAULT_STATE);
-  }
-  return cachedState;
-}
-
-// 从存储重新读一次（SW 重启后缓存为空时用）
-async function loadStateFresh() {
-  try {
-    const area = storageArea();
-    const got = area ? await area.get(STORAGE_KEY) : null;
-    const saved = (got && got[STORAGE_KEY]) || null;
-    if (saved) cachedState = Object.assign({}, DEFAULT_STATE, saved);
-    else if (!cachedState) cachedState = Object.assign({}, DEFAULT_STATE);
-  } catch (e) {
-    if (!cachedState) cachedState = Object.assign({}, DEFAULT_STATE);
   }
   return cachedState;
 }
@@ -475,8 +461,6 @@ function autoLabel(a) {
   if (a.error) return a.error;
   if (a.phase === "done") return "已完成：3 个页面均已捕获成功";
   const n = Math.min(a.index + 1, total);
-  if (a.phase === "success") return "第 " + n + "/" + total + " 页已捕获，马上跳转下一页…";
-  if (a.phase === "navigating") return "正在打开第 " + n + "/" + total + " 页…";
   return "第 " + n + "/" + total + " 页：等待捕获成功响应…";
 }
 
@@ -720,6 +704,41 @@ async function handlePageRead(msg) {
   return next;
 }
 
+/* ---------- 悬浮球呼出原生弹窗 ---------- */
+
+let popupPending = null;
+
+// 调用 chrome.action.openPopup()；重复调用在弹出过程中时复用同一个 Promise。
+// Safari 偶发第一次调用被拒（"Another popup is already open" / 尚未就绪），调用方会重试。
+function openActionPopup() {
+  if (popupPending) return popupPending;
+  const actionApi =
+    (typeof chrome !== "undefined" && chrome.action) ||
+    (typeof browser !== "undefined" && browser.action) ||
+    null;
+  if (!actionApi || typeof actionApi.openPopup !== "function") {
+    return Promise.resolve({ ok: false, error: "openPopup unsupported" });
+  }
+  let p;
+  try {
+    p = actionApi.openPopup();
+  } catch (e) {
+    return Promise.resolve({ ok: false, error: String(e) });
+  }
+  if (!p || typeof p.then !== "function") return Promise.resolve({ ok: true });
+  popupPending = Promise.resolve(p).then(
+    () => {
+      popupPending = null;
+      return { ok: true };
+    },
+    (err) => {
+      popupPending = null;
+      return { ok: false, error: String(err) };
+    }
+  );
+  return popupPending;
+}
+
 /* ---------- 消息通道 ---------- */
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
@@ -735,63 +754,11 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     return true;
   }
 
-  // 轻量状态查询：只给悬浮球用（不带 captures / bash，减小消息体积）
-  if (msg.type === "state") {
-    // 轻量状态查询（悬浮球每 1.5s 轮询一次）：只读、不排队、不触发巡检写操作，随时能返回
-    const reply = (st) => {
-      const a = (st && st.auto) || null;
-      sendResponse({
-        capturing: !!(st && st.capturing),
-        auto: a
-          ? {
-              runId: a.runId || "",
-              total: (a.urls && a.urls.length) || 0,
-              index: a.index || 0,
-              done: !!a.done,
-              phase: a.phase || "waiting",
-              error: a.error || "",
-              label: autoLabel(a),
-            }
-          : null,
-      });
-    };
-    // SW 被挂起后内存缓存会丢：先读一次持久化状态，避免把"监听中"误报成空闲
-    try {
-      Promise.resolve(loadStateFresh()).then(reply, () => reply(null));
-    } catch (e) {
-      reply(null);
-    }
-    return true;
-  }
-
   // 悬浮球点击：直接弹出 Safari 原生的扩展弹窗（popup.html）。
   // content script 不能直接调用 action API，所以由后台调 chrome.action.openPopup()；
-  // 旧系统/Safari 不支持或被拒时回 ok:false（前端不再自建页内面板）。
+  // 旧系统 / Safari 不支持或被拒时回 ok:false（前端不再自建页内面板）。
   if (msg.type === "openActionPopup") {
-    (function () {
-      try {
-        var actionApi =
-          (typeof chrome !== "undefined" && chrome.action) ||
-          (typeof browser !== "undefined" && browser.action) ||
-          null;
-        if (!actionApi || typeof actionApi.openPopup !== "function") {
-          sendResponse({ ok: false, error: "openPopup unsupported" });
-          return;
-        }
-        var p = actionApi.openPopup();
-        if (p && typeof p.then === "function") {
-          p.then(function () {
-            sendResponse({ ok: true });
-          }).catch(function (err) {
-            sendResponse({ ok: false, error: String(err) });
-          });
-        } else {
-          sendResponse({ ok: true });
-        }
-      } catch (e) {
-        sendResponse({ ok: false, error: String(e) });
-      }
-    })();
+    openActionPopup().then((res) => sendResponse(res));
     return true;
   }
 
