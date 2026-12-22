@@ -28,6 +28,8 @@ const DEFAULT_STATE = {
   capturing: false,
   pending: [],
   captures: [],
+  // 弹出面板（扩展页面）里读到的 Cookie，后台 cookies 接口拿不到 HttpOnly 时兜底
+  jar: [],
   // 自动依次跳转流程：{ runId, urls, index, tabId, phase, deadline, error, done, lastReopenAt }
   auto: null,
 };
@@ -145,20 +147,32 @@ function buildBash(rec) {
 
 /* ---------- Cookie：chrome.cookies（含 HttpOnly） ---------- */
 
-function cookiesGetAll(details) {
+// Safari 18+ 后台调用 cookies.getAll({url}) 常返回空数组（已知 bug），
+// 官方绕过方式是带 storeId 查询；这里再叠加根路径 / domain / 按名字单查，
+// 并合并弹出面板（扩展页面）读取到的 Cookie，弹出面板里通常能拿到全量。
+function cookieDomainOk(c) {
+  if (!c || !c.name) return false;
+  const d = String(c.domain || "");
+  // 查询本身已限定 weread 域名；只有明确属于其他域名时才丢弃
+  return d === "" || d.indexOf("weread.qq.com") !== -1;
+}
+
+function cookiesGetAll(details, timeoutMs) {
   return new Promise((resolve) => {
+    let done = false;
+    let timer = null;
+    const finish = (list) => {
+      if (done) return;
+      done = true;
+      if (timer) clearTimeout(timer);
+      resolve(Array.isArray(list) ? list : []);
+    };
+    timer = setTimeout(() => finish([]), timeoutMs || 800);
     try {
       if (!chrome.cookies || !chrome.cookies.getAll) {
-        resolve([]);
+        finish([]);
         return;
       }
-      let done = false;
-      const finish = (list) => {
-        if (!done) {
-          done = true;
-          resolve(Array.isArray(list) ? list : []);
-        }
-      };
       const maybe = chrome.cookies.getAll(details, (list) => {
         if (chrome.runtime && chrome.runtime.lastError) finish([]);
         else finish(list);
@@ -167,7 +181,62 @@ function cookiesGetAll(details) {
         maybe.then(finish).catch(() => finish([]));
       }
     } catch (e) {
-      resolve([]);
+      finish([]);
+    }
+  });
+}
+
+function cookiesGet(details, timeoutMs) {
+  return new Promise((resolve) => {
+    let done = false;
+    let timer = null;
+    const finish = (c) => {
+      if (done) return;
+      done = true;
+      if (timer) clearTimeout(timer);
+      resolve(c || null);
+    };
+    timer = setTimeout(() => finish(null), timeoutMs || 800);
+    try {
+      if (!chrome.cookies || !chrome.cookies.get) {
+        finish(null);
+        return;
+      }
+      const maybe = chrome.cookies.get(details, (c) => {
+        if (chrome.runtime && chrome.runtime.lastError) finish(null);
+        else finish(c);
+      });
+      if (maybe && typeof maybe.then === "function") {
+        maybe.then(finish).catch(() => finish(null));
+      }
+    } catch (e) {
+      finish(null);
+    }
+  });
+}
+
+function cookieStores() {
+  return new Promise((resolve) => {
+    let done = false;
+    let timer = null;
+    const finish = (list) => {
+      if (done) return;
+      done = true;
+      if (timer) clearTimeout(timer);
+      resolve(Array.isArray(list) ? list : []);
+    };
+    timer = setTimeout(() => finish([]), 800);
+    try {
+      if (!chrome.cookies || !chrome.cookies.getAllCookieStores) {
+        finish([]);
+        return;
+      }
+      const maybe = chrome.cookies.getAllCookieStores((list) => finish(list));
+      if (maybe && typeof maybe.then === "function") {
+        maybe.then(finish).catch(() => finish([]));
+      }
+    } catch (e) {
+      finish([]);
     }
   });
 }
@@ -178,21 +247,76 @@ function addCookiePairs(map, str) {
     if (idx <= 0) continue;
     const k = part.slice(0, idx).trim();
     const v = part.slice(idx + 1).trim();
-    if (k) map.set(k, v);
+    if (k && !map.has(k)) map.set(k, v); // 已有键不覆盖（真请求头里的值优先）
   }
 }
 
-// 读取 weread 全部 Cookie（含 HttpOnly 的 wr_vid / wr_rt / wr_skey），用 document.cookie 兜底非 HttpOnly
-async function buildCookieString(msg) {
+function mergeCookieStrings(existing, extra) {
+  const map = new Map();
+  addCookiePairs(map, existing);
+  addCookiePairs(map, extra);
+  const out = [];
+  map.forEach((v, k) => out.push(k + "=" + v));
+  return out.join("; ");
+}
+
+// 返回 { str, diag: { doc, api, jar, stores } }
+async function collectCookies(msg, jar) {
   const map = new Map();
   addCookiePairs(map, msg && msg.docCookie);
-  const list = await cookiesGetAll({ url: READ_URL });
-  for (const c of list) {
-    if (c && c.name) map.set(c.name, c.value == null ? "" : String(c.value));
+  const docCount = map.size;
+
+  const jarList = Array.isArray(jar) ? jar : [];
+  const beforeJar = map.size;
+  for (const c of jarList) {
+    if (cookieDomainOk(c)) map.set(String(c.name), c.value == null ? "" : String(c.value));
   }
+  const jarCount = Math.max(0, map.size - beforeJar);
+
+  const hasLogin = () => !!(map.get("wr_vid") && map.get("wr_rt"));
+
+  const stores = await cookieStores();
+  const ids = [null];
+  for (const st of stores) if (st && st.id != null) ids.push(st.id);
+
+  const beforeApi = map.size;
+  for (const id of ids) {
+    for (const url of [READ_URL, "https://weread.qq.com/"]) {
+      if (hasLogin()) break;
+      const details = { url };
+      if (id != null) details.storeId = id;
+      for (const c of await cookiesGetAll(details)) {
+        if (cookieDomainOk(c)) map.set(String(c.name), c.value == null ? "" : String(c.value));
+      }
+    }
+    if (hasLogin()) break;
+    const byDomain = { domain: "weread.qq.com" };
+    if (id != null) byDomain.storeId = id;
+    for (const c of await cookiesGetAll(byDomain)) {
+      if (cookieDomainOk(c)) map.set(String(c.name), c.value == null ? "" : String(c.value));
+    }
+  }
+  // 登录态关键 Cookie 再按名字单独 get，兼容 getAll 被裁剪的实现
+  for (const name of ["wr_vid", "wr_rt", "wr_skey"]) {
+    if (map.get(name)) continue;
+    for (const id of ids) {
+      const details = { name: name, url: READ_URL };
+      if (id != null) details.storeId = id;
+      const c = await cookiesGet(details);
+      if (cookieDomainOk(c)) {
+        map.set(String(c.name), c.value == null ? "" : String(c.value));
+        break;
+      }
+    }
+  }
+  const apiCount = Math.max(0, map.size - beforeApi);
+
   const parts = [];
   map.forEach((v, k) => parts.push(k + "=" + v));
-  return parts.join("; ");
+  return {
+    str: parts.join("; "),
+    diag: { doc: docCount, api: apiCount, jar: jarCount, stores: ids.length - 1 },
+  };
 }
 
 /* ---------- 页面回退通道：合成请求头 ---------- */
@@ -532,22 +656,31 @@ async function handlePageRead(msg) {
   if (reqUrl.indexOf(READ_URL) !== 0) return null;
 
   const now = Date.now();
+  const ck = await collectCookies(msg, s.jar);
 
   // 优先用 webRequest 捕获的真实请求头（iOS 18.4+ / 桌面）
   let rec = null;
   const candidates = (s.pending || []).filter(
     (p) => p.headers && p.headers.length && !p.used && now - p.startedAt < PENDING_TTL_MS
   );
+  const viaWebRequest = candidates.length > 0;
   if (candidates.length) {
     rec = candidates[candidates.length - 1];
     rec.used = true;
     s.pending = s.pending.filter((p) => p.requestId !== rec.requestId);
     rec.headers = rec.headers || [];
-    // 个别 Safari 版本的 webRequest 头里可能没有 Cookie：用 chrome.cookies 补齐
-    if (!rec.headers.some((h) => h && String(h.name).toLowerCase() === "cookie")) {
-      const cookieString = await buildCookieString(msg);
-      if (!cookieString) return null;
-      rec.headers.push({ name: "cookie", value: cookieString });
+    // 个别 Safari 版本的 webRequest 头里没有 Cookie：用多路读取结果补齐
+    let cookieHeader = null;
+    rec.headers = rec.headers.map((h) => {
+      if (h && String(h.name).toLowerCase() === "cookie") {
+        cookieHeader = mergeCookieStrings(h.value, ck.str);
+        return { name: h.name, value: cookieHeader };
+      }
+      return h;
+    });
+    if (cookieHeader === null) {
+      if (!ck.str) return null;
+      rec.headers.push({ name: "cookie", value: ck.str });
     }
     // 缺 x-wrpa-0 时用页面钩子捕获的值补上
     if (!rec.headers.some((h) => h && String(h.name).toLowerCase() === "x-wrpa-0")) {
@@ -556,10 +689,9 @@ async function handlePageRead(msg) {
     }
   } else {
     // 回退：页面钩子请求信息 + chrome.cookies（含 HttpOnly）+ 常规头
-    const cookieString = await buildCookieString(msg);
-    if (!cookieString) return null;
+    if (!ck.str) return null;
     const headers = buildPageHeaders(msg, req);
-    headers.push({ name: "cookie", value: cookieString });
+    headers.push({ name: "cookie", value: ck.str });
     rec = {
       url: reqUrl,
       method: req.method || "POST",
@@ -574,7 +706,12 @@ async function handlePageRead(msg) {
 
   const warnings = built.warnings.slice();
   if (!parsed.cookies.wr_vid || !parsed.cookies.wr_rt) {
-    warnings.push("缺少 wr_vid / wr_rt（需 iOS 18 及以上并允许扩展访问 weread.qq.com，才能读取 HttpOnly Cookie）");
+    const d = ck.diag;
+    warnings.push(
+      "缺少 wr_vid / wr_rt（诊断：document.cookie " + d.doc + " 个 · 接口补 " + d.api +
+        " 个 · 面板缓存 " + d.jar + " 个 · storeId " + d.stores + " 个 · 通道 " +
+        (viaWebRequest ? "webRequest" : "页面") + "）"
+    );
   }
 
   s.captures.push({
@@ -639,6 +776,24 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       await saveState();
       notifyStateChanged();
     }).then(() => sendResponse({ ok: true }));
+    return true;
+  }
+
+  // 弹出面板在扩展页面里读取 Cookie 后同步给后台（Safari 后台接口可能返回空）
+  if (msg.type === "cookieJar") {
+    enqueue(async () => {
+      const s = await getState();
+      const list = Array.isArray(msg.cookies) ? msg.cookies : [];
+      s.jar = list
+        .map((c) => ({
+          name: String((c && c.name) || ""),
+          value: c && c.value != null ? String(c.value) : "",
+          domain: String((c && c.domain) || "weread.qq.com"),
+        }))
+        .filter((c) => c.name);
+      await saveState();
+      sendResponse({ ok: true, count: s.jar.length });
+    });
     return true;
   }
 

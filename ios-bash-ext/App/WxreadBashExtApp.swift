@@ -1,6 +1,27 @@
 import SwiftUI
 import UIKit
 
+/// 优先直达「设置 → Safari 浏览器」，不可用时退回本 App 设置页。
+func openSafariSettings() {
+    tryOpenSettings(["App-prefs:root=SAFARI", "prefs:root=SAFARI"])
+}
+
+private func tryOpenSettings(_ schemes: [String]) {
+    guard let first = schemes.first, let url = URL(string: first) else {
+        if let fallback = URL(string: UIApplication.openSettingsURLString) {
+            UIApplication.shared.open(fallback)
+        }
+        return
+    }
+    UIApplication.shared.open(url, options: [:]) { ok in
+        if !ok {
+            DispatchQueue.main.async {
+                tryOpenSettings(Array(schemes.dropFirst()))
+            }
+        }
+    }
+}
+
 @main
 struct WxreadBashExtApp: App {
     var body: some Scene {
@@ -20,15 +41,13 @@ struct ContentView: View {
             Text("微信读书 Bash")
                 .font(.title2.weight(.semibold))
 
-            Text("在 Safari 打开 weread.qq.com 并登录后，点地址栏的扩展按钮，选择「· ✦ ·」，即可监听、依次获取 3 个阅读页、逐字段比对并复制完整 Bash（含 Cookie）。")
+            Text("在 Safari 打开 weread.qq.com 并登录电脑版后，页面右侧会出现悬浮球 ✦，点开即可监听、依次获取 3 个阅读页、逐字段比对并复制完整 Bash（含 Cookie）。")
                 .font(.callout)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
 
-            Button("打开系统设置") {
-                if let url = URL(string: UIApplication.openSettingsURLString) {
-                    UIApplication.shared.open(url)
-                }
+            Button("打开 Safari 扩展设置") {
+                openSafariSettings()
             }
             .buttonStyle(.borderedProminent)
 

@@ -59,6 +59,99 @@ async function refresh(force) {
   }
 }
 
+/* ---------- Cookie 兜底：在扩展页面里读取后交给后台 ---------- */
+// Safari 18+ 后台调用 cookies.getAll({url}) 常返回空数组；扩展页面里一般能读到全量（含 HttpOnly）。
+
+function popupCalls(fnName, details, timeoutMs) {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (v) => {
+      if (done) return;
+      done = true;
+      clearTimeout(t);
+      resolve(v == null ? null : v);
+    };
+    const t = setTimeout(() => finish(null), timeoutMs || 800);
+    try {
+      if (!chrome.cookies || typeof chrome.cookies[fnName] !== "function") {
+        finish(null);
+        return;
+      }
+      const cb = (res) => {
+        if (chrome.runtime && chrome.runtime.lastError) finish(null);
+        else finish(res);
+      };
+      const maybe =
+        fnName === "getAllCookieStores"
+          ? chrome.cookies[fnName](cb)
+          : details === undefined
+            ? chrome.cookies[fnName](cb)
+            : chrome.cookies[fnName](details, cb);
+      if (maybe && typeof maybe.then === "function") {
+        maybe.then(finish).catch(() => finish(null));
+      }
+    } catch (e) {
+      finish(null);
+    }
+  });
+}
+
+async function syncCookies() {
+  try {
+    if (!chrome.cookies || !chrome.cookies.getAll) return 0;
+    const READ = "https://weread.qq.com/web/book/read";
+    const map = new Map();
+    const put = (list) => {
+      for (const c of list || []) {
+        if (c && c.name && (!c.domain || String(c.domain).indexOf("weread.qq.com") !== -1)) {
+          map.set(String(c.name), {
+            name: String(c.name),
+            value: c.value == null ? "" : String(c.value),
+            domain: String(c.domain || ""),
+          });
+        }
+      }
+    };
+    const hasLogin = () => map.has("wr_vid") && map.has("wr_rt");
+
+    const stores = (await popupCalls("getAllCookieStores", undefined)) || [];
+    const ids = [null];
+    for (const st of stores) if (st && st.id != null) ids.push(st.id);
+
+    for (const id of ids) {
+      for (const url of [READ, "https://weread.qq.com/"]) {
+        if (hasLogin()) break;
+        const d = { url };
+        if (id != null) d.storeId = id;
+        put(await popupCalls("getAll", d));
+      }
+      if (hasLogin()) break;
+      const byDomain = { domain: "weread.qq.com" };
+      if (id != null) byDomain.storeId = id;
+      put(await popupCalls("getAll", byDomain));
+    }
+    for (const name of ["wr_vid", "wr_rt", "wr_skey"]) {
+      if (map.has(name)) continue;
+      for (const id of ids) {
+        const d = { name: name, url: READ };
+        if (id != null) d.storeId = id;
+        const c = await popupCalls("get", d);
+        if (c && c.name) {
+          put([c]);
+          break;
+        }
+      }
+    }
+    if (!map.size) return 0;
+    const cookies = [];
+    map.forEach((v) => cookies.push(v));
+    await send("cookieJar", { cookies });
+    return cookies.length;
+  } catch (e) {
+    return 0;
+  }
+}
+
 /* ---------- 通用 ---------- */
 
 function mask(v) {
@@ -351,6 +444,7 @@ $("btnToggle").addEventListener("click", async () => {
     await send("stop");
     revealValues = false;
   } else {
+    await syncCookies();
     await send("start");
   }
   await refresh(true);
@@ -384,7 +478,7 @@ $("btnCopy").addEventListener("click", async () => {
 });
 
 $("btnOpenWeread").addEventListener("click", () => {
-  const url = "https://weread.qq.com/";
+  const url = "https://weread.qq.com/web/shelf";
   try {
     chrome.tabs.create({ url });
   } catch (e) {
@@ -394,6 +488,7 @@ $("btnOpenWeread").addEventListener("click", () => {
 
 $("btnAuto").addEventListener("click", async () => {
   // 获取：依次跳转 3 个阅读页，每页检测到成功捕获（succ=1 且带 synckey）后自动跳下一个
+  await syncCookies();
   await send("startAuto");
   await refresh(true);
 });
@@ -408,4 +503,5 @@ chrome.runtime.onMessage.addListener((msg) => {
 });
 
 refresh(true);
+syncCookies();
 setInterval(() => refresh(), 2000);
