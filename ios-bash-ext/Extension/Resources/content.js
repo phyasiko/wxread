@@ -9,7 +9,7 @@
  * 4. 仅在微信读书电脑版界面（/web、/web/... 路径）右下角注入液态玻璃悬浮球（只负责点击，不显示任何状态），
  *    点一下经由后台调 chrome.action.openPopup() 直接弹出 Safari 原生的扩展弹窗（popup.html）；
  *    其他页面不显示悬浮球；
- * 5. 非电脑版路径（手机版 / 根路径）自动切到电脑版书架，手机版没有登录入口。
+ * 5. 其余非电脑版路径自动切到电脑版书架；首页 / 与 /web/* 一样保留不动（首页是电脑版首页）。
  */
 (function () {
   "use strict";
@@ -55,8 +55,11 @@
 
   /* ---------- 微信读书默认电脑版（手机版没有登录入口） ---------- */
 
+  // 首页 "/" 与 /web/* 都是电脑版界面（首页在桌面 UA 下即电脑版首页，由 page-hook 伪装 UA），
+  // 保留不切换；其它非电脑版路径才自动切到电脑版书架。
   function isPcPath(pathname) {
-    return pathname === "/web" || (pathname || "").indexOf("/web/") === 0;
+    var p = pathname || "";
+    return p === "/" || p === "/web" || p.indexOf("/web/") === 0;
   }
 
   function ensurePcVersion() {
@@ -153,9 +156,9 @@
   }
 
   /* ---------- 悬浮球只在微信读书界面显示 ---------- */
-  // 微信读书「界面」= 电脑版路径（/web、/web/shelf、/web/reader/...、/web/book/...）。
-  // 本脚本只注入 weread.qq.com，这里按路径区分：手机版/根路径会被 ensurePcVersion 自动
-  // 切到电脑版书架，不显示悬浮球；其它路径（登录、活动页等）同样不显示。SPA 切换路径时重新判定。
+  // 微信读书「界面」= 电脑版界面（首页 / 与 /web、/web/shelf、/web/reader/...、/web/book/...）。
+  // 本脚本只注入 weread.qq.com，这里按路径区分；其它路径（登录、活动页等）不显示悬浮球。
+  // SPA 切换路径时重新判定。
   function isWechatReadUi() {
     try {
       return isPcPath(location.pathname || "");

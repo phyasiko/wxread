@@ -2,14 +2,25 @@
   "manifest_version": 3,
   "name": "Build Bash",
   "short_name": "Build Bash",
-  "version": "1.2",
+  "version": "1.3",
   "description": "捕获微信读书网页版真实阅读请求，多次比对并按 WXREAD_CURL_BASH 规则校验输出可用的 curl。",
   "permissions": [
     "webRequest",
     "cookies",
     "storage",
-    "tabs"
+    "tabs",
+    "declarativeNetRequest",
+    "declarativeNetRequestWithHostAccess"
   ],
+  "declarative_net_request": {
+    "rule_resources": [
+      {
+        "id": "desktop_ua",
+        "enabled": true,
+        "path": "rules.json"
+      }
+    ]
+  },
   "host_permissions": [
     "https://weread.qq.com/*"
   ],

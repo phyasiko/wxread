@@ -1,5 +1,7 @@
 /*
  * 页面主世界（MAIN world）钩子（iOS Safari 版）：
+ * 0. 把主世界里的 navigator 伪装成桌面 Safari（UA / appVersion / platform / maxTouchPoints），
+ *    让微信读书首页 / 渲染成电脑版（配合 manifest 的 declarativeNetRequest 规则改请求头 UA）；
  * 1. 记录页面真正发出的 /web/book/read 请求：url、method、页面 JS 设置的请求头（如 x-wrpa-0）、请求体；
  * 2. 读取响应 JSON 的 succ 与是否带 synckey；
  * 3. 通过 window.postMessage 交给 content.js，再转发给后台。
@@ -10,6 +12,37 @@
  */
 (function () {
   "use strict";
+
+  // 微信读书用 UA 区分手机版 / 电脑版：手机 UA 打开 / 首页顶部是「下载微信读书APP」的移动版，
+  // 桌面 UA 才是带「登录」的电脑版首页。主世界与页面脚本同一上下文，改这里页面脚本读到的就是桌面 UA。
+  // 请求头 UA 由 manifest 里 declarativeNetRequest 的 modifyHeaders 规则同步改成同一个值。
+  var DESKTOP_UA =
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Safari/605.1.15";
+
+  function overrideNavigator() {
+    try {
+      if (typeof Navigator === "undefined" || !Navigator.prototype) return;
+      var proto = Navigator.prototype;
+      var props = {
+        userAgent: DESKTOP_UA,
+        appVersion: DESKTOP_UA.replace(/^Mozilla\//, ""),
+        platform: "MacIntel",
+        maxTouchPoints: 0,
+      };
+      Object.keys(props).forEach(function (key) {
+        var value = props[key];
+        try {
+          Object.defineProperty(proto, key, {
+            configurable: true,
+            get: function () {
+              return value;
+            },
+          });
+        } catch (e) {}
+      });
+    } catch (e) {}
+  }
+  overrideNavigator();
 
   var MARK = "__wxreadBashExtHookV2";
   if (window[MARK]) return;

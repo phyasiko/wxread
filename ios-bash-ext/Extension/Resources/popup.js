@@ -547,7 +547,8 @@ $("btnCopy").addEventListener("click", async () => {
 });
 
 $("btnOpenWeread").addEventListener("click", () => {
-  const url = "https://weread.qq.com/web/shelf";
+  // 打开微信读书首页（/ 首页在桌面 UA 下是电脑版首页）；不再跳电脑版书架
+  const url = "https://weread.qq.com/"
   try {
     chrome.tabs.create({ url });
   } catch (e) {
