@@ -7,9 +7,8 @@
  * 3. 每次页面加载后询问后台是否正在等待本页，并在后台给出的 deadline 到点时
  *    上报超时（同样用页面里的计时器兜底）；
  * 4. 仅在微信读书电脑版界面（/web、/web/... 路径）右下角注入液态玻璃悬浮球（同时显示自动获取进度/完成状态），
- *    点一下经由后台调 chrome.action.openPopup() 直接弹出 Safari 原生的扩展弹窗（popup.html）；
- *    仅当系统不支持/openPopup 被拒绝时，回退到 Shadow DOM 内渲染的页内面板（带透明遮罩，点遮罩关闭）；
- *    其他页面不显示悬浮球；
+ *    点一下经由后台调 chrome.action.openPopup() 直接弹出 Safari 原生的扩展弹窗（popup.html），
+ *    不再自建页内面板；其他页面不显示悬浮球；
  * 5. 非电脑版路径（手机版 / 根路径）自动切到电脑版书架，手机版没有登录入口。
  */
 (function () {
@@ -47,10 +46,10 @@
   }
 
   // 让后台调 chrome.action.openPopup()，直接弹 Safari 原生的扩展弹窗（popup.html）。
-  // content script 不能直接调 action API，必须经由 background；失败时回调 false 由调用方兜底。
+  // content script 不能直接调 action API，必须经由 background。
   function openActionPopup(cb) {
     send({ type: "openActionPopup" }).then(function (res) {
-      cb(!!(res && res.ok));
+      if (typeof cb === "function") cb(!!(res && res.ok));
     });
   }
 
@@ -73,13 +72,9 @@
     }
   }
 
-  /* ---------- 悬浮球 + 页内面板（不使用 iframe，避免 iOS Safari 崩溃） ---------- */
+  /* ---------- 悬浮球 ---------- */
 
   var HOST_ID = "wxread-bash-ext-host";
-  var BACKDROP_ID = HOST_ID + "-backdrop";
-  var panelOpen = false;
-  var panelMounted = false;
-  var panelTimer = null;
 
   // 悬浮球状态：idle（待机）/ listening（监听中）/ auto（自动获取中）/ done（已完成）/ error（失败）
   var launcherState = { kind: "idle", text: "", sub: "" };
@@ -89,8 +84,7 @@
 
   // 悬浮球使用「液态玻璃」样式（用户提供的 #vgl-btn 参考样式）：
   // 56px 正圆、半透明玻璃底 + 高光、按下缩放 .88；同时作为状态显示器（1/2/3、完成变绿、失败变红）。
-  // 点一下由后台调 chrome.action.openPopup() 直接弹出 Safari 原生扩展弹窗（popup.html）；
-  // 仅当系统不支持/被拒绝时才回退到页内面板。
+  // 点一下由后台调 chrome.action.openPopup() 直接弹出 Safari 原生扩展弹窗（popup.html）。
   var FAB_HTML =
     '<style>' +
     '.fab{position:fixed;right:calc(16px + env(safe-area-inset-right));bottom:calc(92px + env(safe-area-inset-bottom));' +
@@ -132,158 +126,6 @@
     '<span class="vgl-num"></span><span class="vgl-dot"></span>' +
     '</span></button>';
 
-  // 面板容器：定位在屏幕底部，内部是独立的 shadow root，避免被页面样式污染
-  function createPanelHost() {
-    var host = document.createElement("div");
-    host.id = HOST_ID + "-panel";
-    // 用 inset + margin auto 居中，避免 transform/百分比在 iOS 地址栏伸缩时反复重排
-    host.style.cssText =
-      "position:fixed;left:0;right:0;bottom:calc(8px + env(safe-area-inset-bottom));" +
-      "width:calc(100vw - 16px);max-width:430px;height:64vh;max-height:640px;" +
-      "margin:0 auto;border-radius:22px;overflow:hidden;touch-action:pan-y;" +
-      "box-shadow:0 18px 50px rgba(0,0,0,.32);background:#fff;z-index:2147483646;display:none;";
-    host.style.display = "block";
-    return host;
-  }
-
-  // 透明遮罩：点它关闭面板；同时吞掉遮罩上的滚动，防止拖动面板/背景时带着网页一起滚
-  function createBackdrop() {
-    var b = document.createElement("div");
-    b.id = BACKDROP_ID;
-    b.style.cssText =
-      "position:fixed;inset:0;width:100vw;height:100vh;background:transparent;" +
-      "z-index:2147483645;display:none;touch-action:none;overscroll-behavior:contain;" +
-      "-webkit-tap-highlight-color:transparent;";
-    b.addEventListener("click", function (e) {
-      e.preventDefault();
-      e.stopPropagation();
-      setPanelOpen(false);
-    });
-    // 遮罩上禁止滚动穿透
-    b.addEventListener(
-      "touchmove",
-      function (e) {
-        e.preventDefault();
-      },
-      { passive: false }
-    );
-    return b;
-  }
-
-  // 把 popup.css 里针对 html/body/:root 的样式改写到 shadow root 内
-  function scopeCss(css) {
-    // shadow root 内没有 html/body 视口高度，整个面板高度由宿主容器决定
-    return css
-      .replace(/:root\b/g, ":host")
-      .replace(/([},]\s*|\n\s*)html\s*,\s*\n?\s*body\s*\{/g, "$1.wx-panel-html,.wx-panel-body{")
-      .replace(/([},]\s*|\n\s*)body\s*\{/g, "$1.wx-panel-body{")
-      .replace(/height:\s*100vh;/g, "height:100%;")
-      .replace(/height:\s*100dvh;/g, "height:100%;")
-      .replace(/max-height:\s*100dvh;/g, "max-height:100%;");
-  }
-
-  function mountPanel() {
-    if (panelMounted) return;
-    panelMounted = true;
-    var host = createPanelHost();
-    document.body.appendChild(host);
-    var root = host.attachShadow ? host.attachShadow({ mode: "open" }) : host;
-
-    // shadow 内改不了宿主容器高度，面板本身用 100% 填满
-    root.appendChild(document.createElement("style")).textContent =
-      ":host{display:block;height:100%;overflow:hidden}";
-
-    Promise.all([
-      fetch(chrome.runtime.getURL("popup.html")).then(function (r) { return r.text(); }),
-      fetch(chrome.runtime.getURL("popup.css")).then(function (r) { return r.text(); }),
-      fetch(chrome.runtime.getURL("popup.js")).then(function (r) { return r.text(); }),
-    ])
-      .then(function (parts) {
-        var html = parts[0] || "";
-        var css = scopeCss(parts[1] || "");
-        var js = parts[2] || "";
-        // 取 popup.html 的 <body> 内容（去掉 script 标签，脚本单独注入）
-        var bodyMatch = html.match(/<body[^>]*>([\s\S]*)<\/body>/i);
-        var inner = bodyMatch ? bodyMatch[1] : html;
-        inner = inner.replace(/<script[^>]*>[\s\S]*?<\/script>/gi, "");
-
-        root.innerHTML =
-          '<style>' + css + '</style>' +
-          '<div class="wx-panel-html" style="height:100%"><div class="wx-panel-body"><div class="wx-panel-root">' +
-          inner +
-          '</div></div></div>';
-
-        // 让 popup.js 的 $() 从 shadow root 取节点
-        var prev = globalThis.__WXREAD_PANEL_ROOT__;
-        globalThis.__WXREAD_PANEL_ROOT__ = root;
-        try {
-          // 在隔离世界直接执行 popup.js（它只用 chrome.runtime，不走 document.querySelector）
-          (0, eval)(js);
-        } catch (err) {
-          // 忽略
-        } finally {
-          if (prev === undefined) delete globalThis.__WXREAD_PANEL_ROOT__;
-          else globalThis.__WXREAD_PANEL_ROOT__ = prev;
-        }
-      })
-      .catch(function () {});
-  }
-
-  // 面板打开时锁住页面滚动：iOS 上单给 html/body 设 overflow:hidden 拦不住页面滚动，
-  // 这里把 body 固定在当前滚动位置（position:fixed + top:-y），关闭时再恢复并滚回原位。
-  // 不要动 touchmove/preventDefault —— 那会连带把面板内 .content 的滚动也禁掉。
-  var lockedScroll = null;
-
-  function lockPageScroll(on) {
-    if (on) {
-      if (lockedScroll) return;
-      var y = window.pageYOffset || window.scrollY || 0;
-      lockedScroll = { y: y };
-      var style = document.createElement("style");
-      style.id = HOST_ID + "-lock";
-      style.textContent =
-        "html,body{overflow:hidden !important;}" +
-        "body{position:fixed !important;top:-" + y + "px !important;left:0 !important;right:0 !important;width:100% !important;}";
-      document.head.appendChild(style);
-    } else {
-      if (!lockedScroll) return;
-      var st = document.getElementById(HOST_ID + "-lock");
-      if (st) st.parentNode.removeChild(st);
-      var y = lockedScroll.y;
-      lockedScroll = null;
-      try {
-        window.scrollTo(0, y);
-      } catch (e) {}
-    }
-  }
-
-  var PANEL_OPEN_KEY = "__wxreadBashExtPanelOpen";
-
-  function setPanelOpen(next, fromRestore) {
-    panelOpen = !!next;
-    if (!fromRestore) {
-      try {
-        if (panelOpen) sessionStorage.setItem(PANEL_OPEN_KEY, "1");
-        else sessionStorage.removeItem(PANEL_OPEN_KEY);
-      } catch (e) {}
-    }
-    if (panelOpen) mountPanel();
-    var host = document.getElementById(HOST_ID + "-panel");
-    if (host) host.style.display = panelOpen ? "block" : "none";
-    var bd = document.getElementById(BACKDROP_ID);
-    if (!bd && panelOpen) {
-      bd = createBackdrop();
-      document.body.appendChild(bd);
-    }
-    if (bd) bd.style.display = panelOpen ? "block" : "none";
-    var fabRoot = document.getElementById(HOST_ID);
-    if (fabRoot && fabRoot.shadowRoot) {
-      var btn = fabRoot.shadowRoot.querySelector(".fab");
-      if (btn) btn.classList.toggle("open", panelOpen);
-    }
-    lockPageScroll(panelOpen);
-  }
-
   function mountLauncher() {
     if (!isTop || !document.body) return;
     if (document.getElementById(HOST_ID)) return;
@@ -300,24 +142,12 @@
     fab.addEventListener("click", function (e) {
       e.preventDefault();
       e.stopPropagation();
-      // 点一下直接呼出 Safari 原生扩展弹窗（popup.html）；拿不到/被系统拒绝时才回退到页内面板
-      openActionPopup(function (ok) {
-        if (!ok) setPanelOpen(!panelOpen);
-      });
+      // 点一下只呼出 Safari 原生的扩展弹窗（popup.html）；不再自建页内面板
+      openActionPopup();
     });
     // 首次挂载后立刻按当前状态刷新一次（比如刷新页面后自动流程还在进行）
     refreshLauncherState();
     startLauncherPoll();
-
-    // 自动获取会刷新页面（跳到下一阅读页）：若用户在流程中开着面板，刷新后自动恢复
-    send({ type: "state" }).then(function (st) {
-      if (!st || !st.auto || st.auto.done) return;
-      var want = false;
-      try {
-        want = sessionStorage.getItem(PANEL_OPEN_KEY) === "1";
-      } catch (e) {}
-      if (want && !panelOpen) setPanelOpen(true, true);
-    });
   }
 
   /* ---------- 悬浮球状态显示（自动获取/监听进行中也能看到进度） ---------- */
@@ -411,14 +241,8 @@
     if (isWechatReadUi()) {
       if (!host) mountLauncher();
     } else if (host) {
-      // 不在微信读书界面：收起并移除悬浮球 + 面板/遮罩/滚动锁
-      if (panelOpen) setPanelOpen(false);
-      var ph = document.getElementById(HOST_ID + "-panel");
-      if (ph && ph.parentNode) ph.parentNode.removeChild(ph);
-      var bk = document.getElementById(BACKDROP_ID);
-      if (bk && bk.parentNode) bk.parentNode.removeChild(bk);
+      // 不在微信读书界面：移除悬浮球
       if (host.parentNode) host.parentNode.removeChild(host);
-      panelMounted = false; // 之后重新进入界面时可再次挂载
     }
   }
 
@@ -439,41 +263,7 @@
     setTimeout(poll, 800);
   }
 
-  // App「获取链接设置」保存后会用 https://weread.qq.com/web/shelf#wxread-urls=<base64url(JSON数组)>
-  // 打开 Safari，这里把配置转交给后台保存（不用 App Group，未签名侧载也一定能通）
-  function applyUrlHandoffFromHash() {
-    if (!isTop) return;
-    var h = "";
-    try {
-      h = String(location.hash || "");
-    } catch (e) {
-      return;
-    }
-    var m = h.match(/wxread-urls=([A-Za-z0-9\-_]+)/);
-    if (!m) return;
-    var urls = null;
-    try {
-      var b64 = m[1].replace(/-/g, "+").replace(/_/g, "/");
-      while (b64.length % 4) b64 += "=";
-      var bin = atob(b64);
-      var bytes = new Uint8Array(bin.length);
-      for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      var json = typeof TextDecoder !== "undefined" ? new TextDecoder("utf-8").decode(bytes) : decodeURIComponent(escape(bin));
-      urls = JSON.parse(json);
-    } catch (e) {
-      urls = null;
-    }
-    if (!urls || Object.prototype.toString.call(urls) !== "[object Array]") return;
-    send({ type: "setAutoUrls", urls: urls }).then(function () {
-      // 清掉 hash，避免刷新 / 转发链接时反复应用旧配置
-      try {
-        history.replaceState(null, "", location.pathname + location.search);
-      } catch (e) {}
-    });
-  }
-
   if (isTop) {
-    applyUrlHandoffFromHash();
     if (!ensurePcVersion()) {
       if (!isWechatReadUi()) {
         // 非微信读书界面：不挂悬浮球；若之后 SPA 切到电脑版路径再挂

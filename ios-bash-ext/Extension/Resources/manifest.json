@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "· ✦ ·",
   "short_name": "· ✦ ·",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "description": "捕获微信读书网页版真实阅读请求，多次比对并按 WXREAD_CURL_BASH 规则校验输出可用的 curl。",
   "permissions": [
     "webRequest",

@@ -26,8 +26,6 @@ const AUTO_CHECK_MS = 1000;
 
 const DEFAULT_STATE = {
   capturing: false,
-  // App「获取链接设置」里自定义的 3 个阅读页链接（留空的位置退回 READER_PAGES 对应默认值）
-  customUrls: [],
   pending: [],
   captures: [],
   // 弹出面板（扩展页面）里读到的 Cookie，后台 cookies 接口拿不到 HttpOnly 时兜底
@@ -54,6 +52,20 @@ async function getState() {
     cachedState = Object.assign({}, DEFAULT_STATE, got[STORAGE_KEY] || {});
   } catch (e) {
     cachedState = Object.assign({}, DEFAULT_STATE);
+  }
+  return cachedState;
+}
+
+// 从存储重新读一次（SW 重启后缓存为空时用）
+async function loadStateFresh() {
+  try {
+    const area = storageArea();
+    const got = area ? await area.get(STORAGE_KEY) : null;
+    const saved = (got && got[STORAGE_KEY]) || null;
+    if (saved) cachedState = Object.assign({}, DEFAULT_STATE, saved);
+    else if (!cachedState) cachedState = Object.assign({}, DEFAULT_STATE);
+  } catch (e) {
+    if (!cachedState) cachedState = Object.assign({}, DEFAULT_STATE);
   }
   return cachedState;
 }
@@ -550,35 +562,13 @@ async function openReaderPage(url, tabId) {
   return null;
 }
 
-// 用户输入的链接归一化：空 => 用默认；缺协议补 https://；只允许 weread.qq.com
-function normalizeCustomUrl(v) {
-  let u = String(v == null ? "" : v).trim();
-  if (!u) return "";
-  if (!/^https?:\/\//i.test(u)) u = "https://" + u;
-  try {
-    const p = new URL(u);
-    if (p.protocol !== "https:" && p.protocol !== "http:") return "";
-    if (p.hostname !== "weread.qq.com") return "";
-    return u;
-  } catch (e) {
-    return "";
-  }
-}
-
-function buildAutoUrls(s) {
-  const c = Array.isArray(s && s.customUrls) ? s.customUrls : [];
-  return READER_PAGES.map(function (def, i) {
-    return normalizeCustomUrl(c[i]) || def;
-  });
-}
-
 async function startAutoFlow(s) {
   const runId = Date.now() + "-" + Math.random().toString(36).slice(2, 8);
   const now = Date.now();
   s.capturing = true;
   s.captures = [];
   s.pending = [];
-  const autoUrls = buildAutoUrls(s);
+  const autoUrls = READER_PAGES.slice();
   s.auto = {
     runId: runId,
     urls: autoUrls,
@@ -772,18 +762,16 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
   // 轻量状态查询：只给悬浮球用（不带 captures / bash，减小消息体积）
   if (msg.type === "state") {
-    enqueue(async () => {
-      const s = await getState();
-      await checkAutoFlow(s);
-      const st = await getState();
-      const a = st.auto || null;
+    // 轻量状态查询（悬浮球每 1.5s 轮询一次）：只读、不排队、不触发巡检写操作，随时能返回
+    const reply = (st) => {
+      const a = (st && st.auto) || null;
       sendResponse({
-        capturing: !!st.capturing,
+        capturing: !!(st && st.capturing),
         auto: a
           ? {
               runId: a.runId || "",
-              total: a.urls.length,
-              index: a.index,
+              total: (a.urls && a.urls.length) || 0,
+              index: a.index || 0,
               done: !!a.done,
               phase: a.phase || "waiting",
               error: a.error || "",
@@ -791,13 +779,19 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
             }
           : null,
       });
-    });
+    };
+    // SW 被挂起后内存缓存会丢：先读一次持久化状态，避免把"监听中"误报成空闲
+    try {
+      Promise.resolve(loadStateFresh()).then(reply, () => reply(null));
+    } catch (e) {
+      reply(null);
+    }
     return true;
   }
 
   // 悬浮球点击：直接弹出 Safari 原生的扩展弹窗（popup.html）。
   // content script 不能直接调用 action API，所以由后台调 chrome.action.openPopup()；
-  // 旧系统/Safari 不支持或被拒时回 ok:false，前端回退到页内面板。
+  // 旧系统/Safari 不支持或被拒时回 ok:false（前端不再自建页内面板）。
   if (msg.type === "openActionPopup") {
     (function () {
       try {
@@ -835,7 +829,10 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       s.pending = [];
       await saveState();
       notifyStateChanged();
-    }).then(() => sendResponse({ ok: true }));
+    }).then(
+      () => sendResponse({ ok: true }),
+      () => sendResponse({ ok: false })
+    );
     return true;
   }
 
@@ -843,23 +840,10 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     enqueue(async () => {
       const s = await getState();
       await startAutoFlow(s);
-    }).then(() => sendResponse({ ok: true }));
-    return true;
-  }
-
-  // App 设置页通过 URL hash 传来的自定义 3 个链接
-  if (msg.type === "setAutoUrls") {
-    enqueue(async () => {
-      const s = await getState();
-      const arr = Array.isArray(msg.urls) ? msg.urls : [];
-      const cleaned = [0, 1, 2].map(function (i) {
-        return normalizeCustomUrl(arr[i]);
-      });
-      // 保存归一化后的值（空字符串表示该位用默认）
-      s.customUrls = cleaned;
-      await saveState();
-      sendResponse({ ok: true, urls: cleaned });
-    });
+    }).then(
+      () => sendResponse({ ok: true }),
+      () => sendResponse({ ok: false })
+    );
     return true;
   }
 
@@ -872,7 +856,10 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       s.pending = [];
       await saveState();
       notifyStateChanged();
-    }).then(() => sendResponse({ ok: true }));
+    }).then(
+      () => sendResponse({ ok: true }),
+      () => sendResponse({ ok: false })
+    );
     return true;
   }
 

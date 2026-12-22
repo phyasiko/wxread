@@ -99,17 +99,20 @@ body {
   padding: 2px 0;
 }
 
-/* 四个胶囊按钮在顶部均匀分布 */
+/* 呼吸灯贴最左侧，四个胶囊按钮均分其余宽度 */
 .top-btn-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 6px;
+  gap: 5px;
 }
 
 .top-btn-row > .pill {
   flex: 1 1 0;
   min-width: 0;
+}
+
+.top-btn-row > .lamp-status {
+  flex: 0 0 auto;
 }
 
 /* 胶囊按钮：淡边框 + 非常轻的底色 + 全圆角；iOS 触控高度略放宽到 30px */
@@ -173,6 +176,68 @@ body {
   flex-shrink: 0;
 }
 
+/* 呼吸灯：最左侧的纯圆形灯，无任何边框 / 底色 / 方框，不可点击；监听时绿色呼吸 + 外圈涟漪
+   左缘留 2px 内缩，与下方卡片左缘对齐但不压线 */
+.lamp-status {
+  display: inline-flex;
+  align-items: center;
+  height: 30px;
+  margin-left: 2px;
+  user-select: none;
+  pointer-events: none;
+}
+
+.lamp-status .lamp {
+  position: relative;
+  display: inline-block;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: #b6b6b6;
+  flex-shrink: 0;
+}
+
+.lamp-status .lamp::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: currentColor;
+  transform: translate(-50%, -50%) scale(1);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.lamp-status[data-state="listening"] .lamp {
+  background: var(--ok);
+  animation: breathe 1.6s ease-in-out infinite;
+}
+
+.lamp-status[data-state="listening"] .lamp::after {
+  background: var(--ok);
+  animation: ripple 1.6s ease-out infinite;
+}
+
+@keyframes breathe {
+  0%,
+  100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.86); }
+}
+
+@keyframes ripple {
+  0% { opacity: 0.55; transform: translate(-50%, -50%) scale(1); }
+  70% { opacity: 0; transform: translate(-50%, -50%) scale(2.4); }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(2.4); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lamp-status[data-state="listening"] .lamp,
+  .lamp-status[data-state="listening"] .lamp::after { animation: none; }
+}
+
 @media (prefers-color-scheme: dark) {
   .pill {
     border-color: rgba(255, 255, 255, 0.14);
@@ -183,6 +248,9 @@ body {
     background: rgba(255, 255, 255, 0.16);
   }
 
+  .lamp-status .lamp {
+    background: #8a8a8a;
+  }
 }
 
 @media (prefers-color-scheme: dark) and (hover: hover) {

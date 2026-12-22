@@ -33,25 +33,35 @@ let autoBarDismissedKey = "";
 
 /* ---------- 与后台通信 ---------- */
 
-function send(type, extra) {
-  const msg = Object.assign({ type }, extra || {});
+// 调用后台：超时（如 service worker 被挂起 / 弹层里消息通道无响应）resolve(null)，避免按钮永远等下去
+const SEND_TIMEOUT_MS = 3000;
+
+function send(msg, timeoutMs) {
   return new Promise((resolve) => {
+    let done = false;
+    const finish = (v) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve(v || null);
+    };
+    const timer = setTimeout(() => finish(null), timeoutMs || SEND_TIMEOUT_MS);
     try {
       chrome.runtime.sendMessage(msg, (res) => {
         if (chrome.runtime && chrome.runtime.lastError) {
-          resolve(null);
+          finish(null);
           return;
         }
-        resolve(res || null);
+        finish(res);
       });
     } catch (e) {
-      resolve(null);
+      finish(null);
     }
   });
 }
 
 async function refresh(force) {
-  const res = await send("getState");
+  const res = await send({ type: "getState" });
   if (!res || !Array.isArray(res.captures)) return;
   const sig = JSON.stringify(res);
   state = res;
@@ -98,9 +108,16 @@ function popupCalls(fnName, details, timeoutMs) {
   });
 }
 
+// 读取扩展页面能看到的 weread.qq.com Cookie（含 HttpOnly），交给后台兜底。
+// 全部并发、总耗时封顶 1.5s：以前串行逐个 await（每次最长 800ms 超时）在 Safari 里要等十几秒，
+// 点「监听 / 获取」时按钮看起来完全没反应，所以这里只做后台预热，绝不阻塞按钮。
+let cookieSyncBusy = false;
+
 async function syncCookies() {
+  if (cookieSyncBusy) return 0;
+  if (!chrome.cookies || !chrome.cookies.getAll) return 0;
+  cookieSyncBusy = true;
   try {
-    if (!chrome.cookies || !chrome.cookies.getAll) return 0;
     const READ = "https://weread.qq.com/web/book/read";
     const map = new Map();
     const put = (list) => {
@@ -114,43 +131,45 @@ async function syncCookies() {
         }
       }
     };
-    const hasLogin = () => map.has("wr_vid") && map.has("wr_rt");
-
-    const stores = (await popupCalls("getAllCookieStores", undefined)) || [];
+    const AT = 600; // 单次查询超时
+    const stores = (await popupCalls("getAllCookieStores", undefined, AT)) || [];
     const ids = [null];
     for (const st of stores) if (st && st.id != null) ids.push(st.id);
 
+    const jobs = [];
     for (const id of ids) {
       for (const url of [READ, "https://weread.qq.com/"]) {
-        if (hasLogin()) break;
         const d = { url };
         if (id != null) d.storeId = id;
-        put(await popupCalls("getAll", d));
+        jobs.push(popupCalls("getAll", d, AT).then(put));
       }
-      if (hasLogin()) break;
       const byDomain = { domain: "weread.qq.com" };
       if (id != null) byDomain.storeId = id;
-      put(await popupCalls("getAll", byDomain));
-    }
-    for (const name of ["wr_vid", "wr_rt", "wr_skey"]) {
-      if (map.has(name)) continue;
-      for (const id of ids) {
+      jobs.push(popupCalls("getAll", byDomain, AT).then(put));
+      for (const name of ["wr_vid", "wr_rt", "wr_skey"]) {
         const d = { name: name, url: READ };
         if (id != null) d.storeId = id;
-        const c = await popupCalls("get", d);
-        if (c && c.name) {
-          put([c]);
-          break;
-        }
+        jobs.push(
+          popupCalls("get", d, AT).then((c) => {
+            if (c && c.name) put([c]);
+          })
+        );
       }
     }
+    await Promise.race([
+      Promise.all(jobs),
+      new Promise((resolve) => setTimeout(resolve, 1500)),
+    ]);
     if (!map.size) return 0;
     const cookies = [];
     map.forEach((v) => cookies.push(v));
-    await send("cookieJar", { cookies });
+    // 后台上报失败/超时也不影响按钮动作
+    send({ type: "cookieJar", cookies }, 1500);
     return cookies.length;
   } catch (e) {
     return 0;
+  } finally {
+    cookieSyncBusy = false;
   }
 }
 
@@ -168,13 +187,17 @@ function lowerKeys(obj) {
   return out;
 }
 
-function showToast(text, isError) {
+function showToast(text, isError, holdMs, onHide) {
   const el = $("toast");
+  if (!el) return;
   el.textContent = text;
   el.classList.toggle("is-error", !!isError);
   el.classList.add("show");
-  if (toastTimer) clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove("show"), 2400);
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    el.classList.remove("show");
+    if (typeof onHide === "function") onHide();
+  }, holdMs || 2400);
 }
 
 // 把所有捕获的 headers / cookies 键名统一转小写（每次渲染只算一次）
@@ -408,6 +431,8 @@ function render() {
 
   const nextState = capturing ? "listening" : "idle";
   $("btnToggle").dataset.state = nextState;
+  const lamp = $("lampStatus");
+  if (lamp) lamp.dataset.state = nextState;
 
   // 自动依次跳转进度条：进行中显示进度；全部成功的绿色提示条约 1.5 秒后自动收起
   // （等待超时的红色提示保留，便于排查）
@@ -431,7 +456,7 @@ function render() {
   autoBar.classList.toggle("is-error", showBar && !!(auto && auto.error));
   if (showBar) autoBar.textContent = auto.label || "";
 
-  $("btnAuto").disabled = autoRunning;
+  $("btnAuto").disabled = autoRunning || !!$("btnAuto").getAttribute("data-busy");
 
   $("btnCopy").disabled = captures.length === 0;
 
@@ -440,15 +465,59 @@ function render() {
 
 /* ---------- 事件 ---------- */
 
-$("btnToggle").addEventListener("click", async () => {
-  if (state.capturing) {
-    await send("stop");
-    revealValues = false;
-  } else {
-    await syncCookies();
-    await send("start");
+// 按钮动作：点击立即给出反馈（按钮在 toast 期间保持不可点，防重复点击）；
+// 后台无响应（超时 / 未返回 ok）时明确提示，不再"点了没反应"
+let btnBusy = false;
+
+// 每个按钮各自防重复；toast 只负责显示，不阻塞其它按钮
+function act(btn, pendingTip, doneTip, errTip, work) {
+  if (btnBusy) return; // 只能一个动作进行中
+  btnBusy = true;
+  if (btn) {
+    btn.disabled = true;
+    btn.setAttribute("data-busy", "1");
   }
-  await refresh(true);
+  const release = () => {
+    btnBusy = false;
+    if (btn) {
+      btn.removeAttribute("data-busy");
+      btn.disabled = false;
+    }
+    // 渲染后按钮可点状态由 render() 按状态决定
+    refresh(true);
+  };
+  showToast(pendingTip, false, 12000, release);
+  work()
+    .then((ok) => {
+      // 先恢复可点，再显示结果提示（结果提示只显示 1.5s）
+      release();
+      showToast(ok ? doneTip : errTip, !ok, 1500);
+    })
+    .catch(() => {
+      release();
+      showToast(errTip, true, 1500);
+    });
+}
+
+$("btnToggle").addEventListener("click", () => {
+  const capturing = !!state.capturing;
+  act(
+    $("btnToggle"),
+    capturing ? "正在停止监听…" : "正在开始监听…",
+    capturing ? "已停止监听" : "已开始监听，去阅读页刷新生效",
+    capturing ? "停止失败，请重试" : "开始失败，请再点一次",
+    async () => {
+      if (capturing) {
+        const res = await send({ type: "stop" });
+        revealValues = false;
+        return !!(res && res.ok);
+      }
+      const res = await send({ type: "start" });
+      if (!res || !res.ok) return false;
+      syncCookies();
+      return true;
+    }
+  );
 });
 
 async function copyText(text, tip) {
@@ -487,11 +556,20 @@ $("btnOpenWeread").addEventListener("click", () => {
   }
 });
 
-$("btnAuto").addEventListener("click", async () => {
+$("btnAuto").addEventListener("click", () => {
   // 获取：依次跳转 3 个阅读页，每页检测到成功捕获（succ=1 且带 synckey）后自动跳下一个
-  await syncCookies();
-  await send("startAuto");
-  await refresh(true);
+  act(
+    $("btnAuto"),
+    "正在开始获取…",
+    "已开始：依次跳转 3 个阅读页",
+    "获取启动失败，请再点一次",
+    async () => {
+      const res = await send({ type: "startAuto" });
+      if (!res || !res.ok) return false;
+      syncCookies();
+      return true;
+    }
+  );
 });
 
 $("btnReveal").addEventListener("click", () => {

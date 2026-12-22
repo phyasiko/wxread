@@ -8,9 +8,12 @@
 </head>
 <body>
 <main class="app">
-    <!-- 顶部纯按钮行：监听 / 跳转 / 获取 / 复制 四个按钮均匀分布（无底板、无呼吸灯） -->
+    <!-- 顶部纯按钮行：呼吸灯 + 监听 / 跳转 / 获取 / 复制（无底板） -->
     <section class="top-card">
       <div class="top-btn-row">
+        <span id="lampStatus" class="lamp-status" data-state="idle" role="status" aria-label="监听状态" title="监听状态">
+          <span class="lamp" aria-hidden="true"></span>
+        </span>
         <button id="btnToggle" class="pill status-btn" data-state="idle" type="button" title="开始/停止监听">
           <svg class="wave-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2.5 10h2.2l1.6-4.2 2.4 8.4 2.2-6.2 1.6 2h3"/></svg>
           <span id="statusText">监听</span>
