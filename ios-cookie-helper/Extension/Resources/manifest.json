@@ -1,0 +1,20 @@
+{
+  "manifest_version": 3,
+  "name": "微信读书 Cookie 助手",
+  "version": "1.0.0",
+  "description": "读取微信读书完整 Cookie（含 HttpOnly 的 wr_vid / wr_rt），一键复制为脚本模板。",
+  "permissions": ["cookies", "storage"],
+  "host_permissions": [
+    "https://weread.qq.com/*",
+    "https://*.weread.qq.com/*"
+  ],
+  "action": {
+    "default_title": "微信读书 Cookie 助手",
+    "default_popup": "popup.html"
+  },
+  "browser_specific_settings": {
+    "safari": {
+      "strict_min_version": "17.0"
+    }
+  }
+}

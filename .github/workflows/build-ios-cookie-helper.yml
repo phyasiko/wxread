@@ -1,0 +1,69 @@
+name: build-ios-cookie-helper
+
+on:
+  push:
+    branches:
+      - ios-cookie-helper
+    paths:
+      - "ios-cookie-helper/**"
+      - ".github/workflows/build-ios-cookie-helper.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        working-directory: ios-cookie-helper
+        run: xcodegen generate
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Build (unsigned)
+        working-directory: ios-cookie-helper
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -project WxreadCookieHelper.xcodeproj \
+            -scheme WxreadCookieHelper \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package unsigned IPA
+        working-directory: ios-cookie-helper
+        run: |
+          set -euo pipefail
+          APP="$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name 'WxreadCookieHelper.app' | head -1)"
+          test -n "$APP"
+          rm -rf Payload
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qry WxreadCookieHelper-unsigned.ipa Payload
+          echo "---- IPA contents ----"
+          unzip -l WxreadCookieHelper-unsigned.ipa | head -60
+          echo "---- app bundle ----"
+          ls -la "$APP/PlugIns" || true
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: WxreadCookieHelper-unsigned-ipa
+          path: ios-cookie-helper/WxreadCookieHelper-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14

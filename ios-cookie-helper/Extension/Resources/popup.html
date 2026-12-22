@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>微信读书 Cookie 助手</title>
+<link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+<main class="panel">
+  <header class="head">
+    <div class="brand">
+      <span class="dot" id="dot"></span>
+      <span class="title">微信读书 Cookie 助手</span>
+    </div>
+    <button class="icon-btn" id="btnReload" title="重新读取" type="button">↻</button>
+  </header>
+
+  <section class="card" id="cookieCard">
+    <div class="rows" id="rows"></div>
+    <p class="hint" id="hint">正在读取 Cookie…</p>
+  </section>
+
+  <section class="actions">
+    <button class="btn primary" id="btnCopy" type="button" disabled>复制 Cookie 模板</button>
+  </section>
+
+  <footer class="foot">
+    只在本机读取与复制，不会上传任何数据。复制后粘贴到脚本的「模板」框即可，模板只需保存一次。
+  </footer>
+</main>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script src="popup.js"></script>
+</body>
+</html>
