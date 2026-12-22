@@ -6,7 +6,7 @@
  *    定时器，避免 iOS 后台 service worker 被挂起后流程卡住）；
  * 3. 每次页面加载后询问后台是否正在等待本页，并在后台给出的 deadline 到点时
  *    上报超时（同样用页面里的计时器兜底）；
- * 4. 仅在微信读书电脑版界面（/web、/web/... 路径）右下角注入液态玻璃悬浮球（同时显示自动获取/监听状态），
+ * 4. 仅在微信读书电脑版界面（/web、/web/... 路径）右下角注入圆形液态玻璃悬浮球（同时显示自动获取进度/完成状态），
  *    点开在 Shadow DOM 内渲染面板（复用 popup.html/css/js），不用 iframe（iOS Safari 嵌套扩展页面会崩溃）；
  *    面板外有一层透明遮罩，点遮罩关闭面板；其他页面不显示悬浮球；
  * 5. 非电脑版路径（手机版 / 根路径）自动切到电脑版书架，手机版没有登录入口。
@@ -82,30 +82,26 @@
   var FAB_HTML =
     '<style>' +
     '.fab{position:fixed;right:calc(14px + env(safe-area-inset-right));bottom:calc(92px + env(safe-area-inset-bottom));' +
-    'min-width:46px;height:46px;margin:0;padding:0 8px;box-sizing:border-box;border-radius:999px;border:1px solid rgba(255,255,255,.62);' +
+    'width:52px;height:52px;margin:0;padding:0;box-sizing:border-box;border-radius:50%;border:1px solid rgba(255,255,255,.62);' +
     'background:rgba(255,255,255,.42);-webkit-backdrop-filter:blur(22px) saturate(180%);backdrop-filter:blur(22px) saturate(180%);' +
     'box-shadow:0 8px 24px rgba(0,0,0,.22),inset 0 1px 0 rgba(255,255,255,.72);color:#1c1c1e;' +
-    'font:600 12px/1.15 -apple-system,"SF Pro Text","PingFang SC",sans-serif;display:flex;align-items:center;justify-content:center;' +
-    'gap:5px;white-space:nowrap;cursor:pointer;-webkit-tap-highlight-color:transparent;' +
-    'transition:transform .16s ease,background .16s ease,color .16s ease;z-index:2147483647}' +
+    'font:700 20px/1 -apple-system,"SF Pro Text","PingFang SC",sans-serif;display:flex;align-items:center;justify-content:center;' +
+    'cursor:pointer;-webkit-tap-highlight-color:transparent;transition:transform .16s ease,background .16s ease,color .16s ease;z-index:2147483647}' +
     '.fab:active{transform:scale(.94)}' +
     '.fab.open{background:rgba(255,255,255,.88)}' +
-    '.fab .dot{width:9px;height:9px;border-radius:50%;background:#8a8a8a;flex:0 0 auto}' +
-    '.fab .tt{display:none;font-size:12px;font-weight:600;line-height:1}' +
-    '.fab .t{font-size:14px;font-weight:700;line-height:1}' +
-    '.fab.has-text{padding:0 12px 0 9px}' +
-    '.fab.has-text .t{display:none}' +
-    '.fab.has-text .tt{display:inline}' +
-    '.fab[data-kind="listening"] .dot{background:#1f9d55}' +
-    '.fab[data-kind="auto"] .dot{background:#2f7fd8;animation:pulse 1.2s ease-in-out infinite}' +
-    '.fab[data-kind="done"] .dot{background:#1f9d55}' +
-    '.fab[data-kind="done"]{background:rgba(210,244,224,.92)}' +
-    '.fab[data-kind="error"] .dot{background:#c4314b}' +
-    '.fab[data-kind="error"]{background:rgba(250,224,229,.94)}' +
-    '@keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}' +
+    '.fab .t{display:block;line-height:1}' +
+    '.fab .dot{display:none;width:13px;height:13px;border-radius:50%;background:#8a8a8a}' +
+    '.fab[data-kind="listening"] .dot{display:block;background:#1f9d55}' +
+    '.fab[data-kind="listening"] .t{display:none}' +
+    '.fab[data-kind="auto"] .t{font-size:21px;font-weight:800;color:#0f6cbd}' +
+    '.fab[data-kind="auto"]{border-color:rgba(47,127,216,.55)}' +
+    '.fab[data-kind="done"]{background:#1f9d55;border-color:rgba(255,255,255,.5)}' +
+    '.fab[data-kind="done"] .t{display:none}' +
+    '.fab[data-kind="error"]{background:#c4314b;border-color:rgba(255,255,255,.5)}' +
+    '.fab[data-kind="error"] .t{display:block;color:#fff}' +
     '</style>' +
     '<button class="fab" type="button" data-kind="idle" aria-label="打开微信读书 Bash 面板" title="微信读书 Bash">' +
-    '<span class="dot" aria-hidden="true"></span><span class="t">✦</span><span class="tt"></span></button>';
+    '<span class="dot" aria-hidden="true"></span><span class="t">✦</span></button>';
 
   // 面板容器：定位在屏幕底部，内部是独立的 shadow root，避免被页面样式污染
   function createPanelHost() {
@@ -188,35 +184,6 @@
           inner +
           '</div></div></div>';
 
-        // 面板内部滚动到边界时不要把滚动传给页面（iOS 上橡皮筋效果会带着网页一起动）
-        var lastTouchY = null;
-        root.addEventListener(
-          "touchstart",
-          function (e) {
-            lastTouchY = e.touches && e.touches[0] ? e.touches[0].clientY : null;
-          },
-          { passive: true }
-        );
-        root.addEventListener(
-          "touchmove",
-          function (e) {
-            if (!e.touches || e.touches.length !== 1) return;
-            var y = e.touches[0].clientY;
-            var dy = lastTouchY == null ? 0 : y - lastTouchY;
-            lastTouchY = y;
-            var t = e.target;
-            var scroller = t && t.closest ? t.closest(".content") : null;
-            if (!scroller) {
-              e.preventDefault();
-              return;
-            }
-            var atTop = scroller.scrollTop <= 0;
-            var atBottom = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1;
-            if ((atTop && dy > 0) || (atBottom && dy < 0)) e.preventDefault();
-          },
-          { passive: false }
-        );
-
         // 让 popup.js 的 $() 从 shadow root 取节点
         var prev = globalThis.__WXREAD_PANEL_ROOT__;
         globalThis.__WXREAD_PANEL_ROOT__ = root;
@@ -233,17 +200,21 @@
       .catch(function () {});
   }
 
-  // 面板打开时锁住页面滚动：iOS 上手指在面板里拖动，滚动会“穿透”给背后的网页
+  // 面板打开时锁住页面滚动：iOS 上单给 html/body 设 overflow:hidden 拦不住页面滚动，
+  // 这里把 body 固定在当前滚动位置（position:fixed + top:-y），关闭时再恢复并滚回原位。
+  // 不要动 touchmove/preventDefault —— 那会连带把面板内 .content 的滚动也禁掉。
   var lockedScroll = null;
 
   function lockPageScroll(on) {
     if (on) {
       if (lockedScroll) return;
-      lockedScroll = { y: window.pageYOffset || window.scrollY || 0 };
+      var y = window.pageYOffset || window.scrollY || 0;
+      lockedScroll = { y: y };
       var style = document.createElement("style");
       style.id = HOST_ID + "-lock";
-      // 只锁 overflow，不能给 html/body 加 touch-action:none（会连带禁掉面板内 .content 的滚动）
-      style.textContent = "html,body{overflow:hidden !important;overscroll-behavior:none !important;}";
+      style.textContent =
+        "html,body{overflow:hidden !important;}" +
+        "body{position:fixed !important;top:-" + y + "px !important;left:0 !important;right:0 !important;width:100% !important;}";
       document.head.appendChild(style);
     } else {
       if (!lockedScroll) return;
@@ -319,40 +290,33 @@
 
   /* ---------- 悬浮球状态显示（自动获取/监听进行中也能看到进度） ---------- */
 
-  function launcherBusyText(st) {
-    var a = st && st.auto;
-    if (a && !a.done) {
-      var total = a.total || 3;
-      var n = Math.min((a.index || 0) + 1, total);
-      if (a.phase === "navigating") return "打开 " + n + "/" + total;
-      if (a.phase === "success") return "已捕 " + n + "/" + total;
-      return "等待 " + n + "/" + total;
-    }
-    return "";
-  }
-
   function applyLauncherState(st) {
     var rootEl = document.getElementById(HOST_ID);
     var btn = rootEl && rootEl.shadowRoot && rootEl.shadowRoot.querySelector(".fab");
     if (!btn) return;
-    var tt = btn.querySelector(".tt");
+    var t = btn.querySelector(".t");
     var kind = "idle";
-    var text = "";
+    var text = "\u2726"; // ✦
+    var label = "打开微信读书 Bash 面板";
     var a = st && st.auto;
     var capturing = !!(st && st.capturing);
 
     if (a && a.done && !a.error) {
       kind = "done";
-      text = "完成";
+      text = "";
+      label = "微信读书 Bash：完成";
     } else if (a && a.error) {
       kind = "error";
-      text = "失败";
+      text = "!";
+      label = "微信读书 Bash：失败";
     } else if (a && !a.done && capturing) {
       kind = "auto";
-      text = launcherBusyText(st) || "获取中";
+      text = String(Math.min((a.index || 0) + 1, a.total || 3));
+      label = "微信读书 Bash：获取中 " + text + "/" + (a.total || 3);
     } else if (capturing) {
       kind = "listening";
-      text = "监听中";
+      text = "";
+      label = "微信读书 Bash：监听中";
     }
 
     // 成功后保留几秒，然后回到待机（避免每次轮询都重置计时器）
@@ -368,9 +332,8 @@
     }
 
     btn.setAttribute("data-kind", kind);
-    btn.classList.toggle("has-text", !!text);
-    if (tt) tt.textContent = text;
-    btn.setAttribute("aria-label", text ? "微信读书 Bash：" + text : "打开微信读书 Bash 面板");
+    if (t) t.textContent = text;
+    btn.setAttribute("aria-label", label);
   }
 
   function refreshLauncherState() {
@@ -442,7 +405,41 @@
     setTimeout(poll, 800);
   }
 
+  // App「获取链接设置」保存后会用 https://weread.qq.com/web/shelf#wxread-urls=<base64url(JSON数组)>
+  // 打开 Safari，这里把配置转交给后台保存（不用 App Group，未签名侧载也一定能通）
+  function applyUrlHandoffFromHash() {
+    if (!isTop) return;
+    var h = "";
+    try {
+      h = String(location.hash || "");
+    } catch (e) {
+      return;
+    }
+    var m = h.match(/wxread-urls=([A-Za-z0-9\-_]+)/);
+    if (!m) return;
+    var urls = null;
+    try {
+      var b64 = m[1].replace(/-/g, "+").replace(/_/g, "/");
+      while (b64.length % 4) b64 += "=";
+      var bin = atob(b64);
+      var bytes = new Uint8Array(bin.length);
+      for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      var json = typeof TextDecoder !== "undefined" ? new TextDecoder("utf-8").decode(bytes) : decodeURIComponent(escape(bin));
+      urls = JSON.parse(json);
+    } catch (e) {
+      urls = null;
+    }
+    if (!urls || Object.prototype.toString.call(urls) !== "[object Array]") return;
+    send({ type: "setAutoUrls", urls: urls }).then(function () {
+      // 清掉 hash，避免刷新 / 转发链接时反复应用旧配置
+      try {
+        history.replaceState(null, "", location.pathname + location.search);
+      } catch (e) {}
+    });
+  }
+
   if (isTop) {
+    applyUrlHandoffFromHash();
     if (!ensurePcVersion()) {
       if (!isWechatReadUi()) {
         // 非微信读书界面：不挂悬浮球；若之后 SPA 切到电脑版路径再挂

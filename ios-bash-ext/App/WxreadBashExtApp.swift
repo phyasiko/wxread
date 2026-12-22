@@ -1,46 +1,13 @@
-import ObjectiveC.runtime
-import SafariServices
+import Foundation
 import SwiftUI
 import UIKit
 
 /// 打开「设置 → Safari 浏览器 → 扩展」。
 ///
-/// 关键结论（查证 apple 文档 + 社区）：
-/// - iOS 26.2+ 苹果提供了官方 API `SFSafariSettings.openExtensionsSettings(forIdentifiers:completionHandler:)`，
-///   传单个扩展标识符 → 直接进入该扩展的详情页；传多个 → 进入 Safari 扩展面板。
-///   该 API 只能在前台调用，且有限流（约 60 秒内最多 2 次）。
-/// - iOS 26 上 `prefs:root=SAFARI&path=WEB_EXTENSIONS` 这种私有 scheme 已失效（只会落到设置首页/应用列表），
-///   社区实测各种 `&path=` 参数都没用，苹果从未公开过「Safari→扩展」的 scheme 路由。
-///
-/// 所以策略：能用官方 API 就用官方 API；老系统（没有该 API）退回私有 scheme + 本 App 设置页兜底。
-/// 因为 Xcode 16.4 的 SDK（iphoneos 18.5）里没有 SFSafariSettings 符号，这里用 ObjC 运行时按 selector
-/// 查找调用，编译期不依赖该符号，运行时系统有就能用。
+/// 真机（iOS 26.5）实测：`prefs:root=SAFARI&path=WEB_EXTENSIONS` 用「打开 URL」能直达扩展设置页，
+/// 所以这里优先用它，并且用 `URL(string:encodingInvalidCharacters: false)` 原样保留 `&path=...`
+/// （避免 Foundation 把 `&` 之后当作查询串拆掉）。打不开时再逐级回退。
 func openSafariSettings() {
-    if #available(iOS 26.2, *) {
-        if let cls = NSClassFromString("SFSafariSettings") {
-            let sel = NSSelectorFromString("openExtensionsSettingsForIdentifiers:completionHandler:")
-            if class_respondsToSelector(object_getClass(cls), sel) {
-                // 类方法：要取元类上的方法实现；闭包参数按 ObjC block 约定
-                typealias Fn = @convention(c) (AnyClass, Selector, NSArray, @convention(block) (NSError?) -> Void) -> Void
-                if let method = class_getClassMethod(cls, sel) {
-                    let fn = unsafeBitCast(method_getImplementation(method), to: Fn.self)
-                    let ids = ["com.phyasiko.wxreadbashext.extension"] as NSArray
-                    fn(cls, sel, ids, { error in
-                        // error == nil 表示已打开扩展设置；失败（含限流）时回退到私有 scheme
-                        if error != nil {
-                            DispatchQueue.main.async { openSafariSettingsLegacy() }
-                        }
-                    })
-                    return
-                }
-            }
-        }
-    }
-    openSafariSettingsLegacy()
-}
-
-/// 老系统回退：私有 scheme（iOS 18 及以下真机可用）；最终兜底是本 App 设置页。
-private func openSafariSettingsLegacy() {
     let schemes = [
         "prefs:root=SAFARI&path=WEB_EXTENSIONS",
         "App-Prefs:root=SAFARI&path=WEB_EXTENSIONS",
@@ -50,7 +17,6 @@ private func openSafariSettingsLegacy() {
 }
 
 private func buildSettingsURL(_ raw: String) -> URL? {
-    // 原样保留整串（包括 &path=...），不要让 Foundation 把 & 之后当查询参数丢掉
     if let u = URL(string: raw, encodingInvalidCharacters: false), u.scheme != nil { return u }
     return URL(string: raw)
 }
@@ -85,30 +51,115 @@ struct WxreadBashExtApp: App {
 }
 
 struct ContentView: View {
+    private static let keys = ["customAutoUrl0", "customAutoUrl1", "customAutoUrl2"]
+
+    @State private var url0: String = UserDefaults.standard.string(forKey: "customAutoUrl0") ?? ""
+    @State private var url1: String = UserDefaults.standard.string(forKey: "customAutoUrl1") ?? ""
+    @State private var url2: String = UserDefaults.standard.string(forKey: "customAutoUrl2") ?? ""
+    @State private var tip: String = ""
+
     var body: some View {
-        VStack(spacing: 16) {
-            Image(systemName: "text.badge.checkmark")
-                .font(.system(size: 44))
-                .foregroundStyle(.tint)
+        ScrollView {
+            VStack(spacing: 16) {
+                Image(systemName: "text.badge.checkmark")
+                    .font(.system(size: 44))
+                    .foregroundStyle(.tint)
 
-            Text("微信读书 Bash")
-                .font(.title2.weight(.semibold))
+                Text("微信读书 Bash")
+                    .font(.title2.weight(.semibold))
 
-            Text("在 Safari 打开 weread.qq.com 并登录电脑版后，阅读页 / 书架页右侧会出现悬浮球 ✦，点一下即可展开面板，监听、依次获取 3 个阅读页、逐字段比对并复制完整 Bash（含 Cookie）。")
-                .font(.callout)
-                .multilineTextAlignment(.center)
-                .foregroundStyle(.secondary)
+                Text("在 Safari 打开 weread.qq.com 并登录电脑版后，阅读页 / 书架页右侧会出现悬浮球 ✦，点一下即可展开面板，监听、依次获取 3 个阅读页、逐字段比对并复制完整 Bash（含 Cookie）。")
+                    .font(.callout)
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(.secondary)
 
-            Button("打开 Safari 扩展设置") {
-                openSafariSettings()
+                Button("打开 Safari 扩展设置") {
+                    openSafariSettings()
+                }
+                .buttonStyle(.borderedProminent)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("获取时依次跳转的 3 个链接")
+                        .font(.headline)
+                    Text("留空就用默认链接；只填其中几个也可以，其余用默认。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+
+                    TextField("第 1 个链接（留空用默认）", text: $url0)
+                        .textFieldStyle(.roundedBorder)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.URL)
+                    TextField("第 2 个链接（留空用默认）", text: $url1)
+                        .textFieldStyle(.roundedBorder)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.URL)
+                    TextField("第 3 个链接（留空用默认）", text: $url2)
+                        .textFieldStyle(.roundedBorder)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.URL)
+
+                    HStack(spacing: 12) {
+                        Button("保存并应用") {
+                            saveAndApply(urls: [url0, url1, url2])
+                        }
+                        .buttonStyle(.borderedProminent)
+
+                        Button("恢复默认") {
+                            url0 = ""
+                            url1 = ""
+                            url2 = ""
+                            saveAndApply(urls: ["", "", ""])
+                        }
+                        .buttonStyle(.bordered)
+                    }
+
+                    if !tip.isEmpty {
+                        Text(tip)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+                Text("需在 设置 → Safari 浏览器 → 扩展 中启用本扩展，并允许访问 weread.qq.com。读取 HttpOnly Cookie 需 iOS 18 及以上。所有数据只在本机处理与复制，不向任何服务器发送。")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+                    .multilineTextAlignment(.center)
             }
-            .buttonStyle(.borderedProminent)
-
-            Text("需在 设置 → Safari 浏览器 → 扩展 中启用本扩展，并允许访问 weread.qq.com。读取 HttpOnly Cookie 需 iOS 18 及以上。所有数据只在本机处理与复制，不向任何服务器发送。")
-                .font(.caption2)
-                .foregroundStyle(.tertiary)
-                .multilineTextAlignment(.center)
+            .padding(28)
         }
-        .padding(28)
+    }
+
+    /// 保存到本 App 的 UserDefaults，并用 URL hash 把配置交给 Safari 扩展（不依赖 App Group，未签名侧载也生效）
+    private func saveAndApply(urls: [String]) {
+        let trimmed = urls.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        for (i, v) in trimmed.enumerated() {
+            UserDefaults.standard.set(v, forKey: Self.keys[i])
+        }
+        guard let link = handoffURL(for: trimmed) else {
+            tip = "链接格式有问题，未能打开 Safari"
+            return
+        }
+        tip = "已保存，正在打开 Safari 同步给扩展…"
+        UIApplication.shared.open(link, options: [:]) { ok in
+            if !ok {
+                DispatchQueue.main.async { tip = "已保存，但无法打开 Safari，请手动打开一次微信读书" }
+            }
+        }
+    }
+
+    private func handoffURL(for urls: [String]) -> URL? {
+        guard let data = try? JSONSerialization.data(withJSONObject: urls, options: []),
+              let json = String(data: data, encoding: .utf8) else { return nil }
+        var b64 = Data(json.utf8).base64EncodedString()
+        b64 = b64.replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+        return URL(string: "https://weread.qq.com/web/shelf#wxread-urls=\(b64)")
     }
 }

@@ -26,6 +26,8 @@ const AUTO_CHECK_MS = 1000;
 
 const DEFAULT_STATE = {
   capturing: false,
+  // App「获取链接设置」里自定义的 3 个阅读页链接（留空的位置退回 READER_PAGES 对应默认值）
+  customUrls: [],
   pending: [],
   captures: [],
   // 弹出面板（扩展页面）里读到的 Cookie，后台 cookies 接口拿不到 HttpOnly 时兜底
@@ -548,15 +550,38 @@ async function openReaderPage(url, tabId) {
   return null;
 }
 
+// 用户输入的链接归一化：空 => 用默认；缺协议补 https://；只允许 weread.qq.com
+function normalizeCustomUrl(v) {
+  let u = String(v == null ? "" : v).trim();
+  if (!u) return "";
+  if (!/^https?:\/\//i.test(u)) u = "https://" + u;
+  try {
+    const p = new URL(u);
+    if (p.protocol !== "https:" && p.protocol !== "http:") return "";
+    if (p.hostname !== "weread.qq.com") return "";
+    return u;
+  } catch (e) {
+    return "";
+  }
+}
+
+function buildAutoUrls(s) {
+  const c = Array.isArray(s && s.customUrls) ? s.customUrls : [];
+  return READER_PAGES.map(function (def, i) {
+    return normalizeCustomUrl(c[i]) || def;
+  });
+}
+
 async function startAutoFlow(s) {
   const runId = Date.now() + "-" + Math.random().toString(36).slice(2, 8);
   const now = Date.now();
   s.capturing = true;
   s.captures = [];
   s.pending = [];
+  const autoUrls = buildAutoUrls(s);
   s.auto = {
     runId: runId,
-    urls: READER_PAGES.slice(),
+    urls: autoUrls,
     index: 0,
     tabId: null,
     phase: "waiting",
@@ -568,7 +593,7 @@ async function startAutoFlow(s) {
   await saveState();
   notifyStateChanged();
 
-  const tabId = await openReaderPage(READER_PAGES[0], null);
+  const tabId = await openReaderPage(autoUrls[0], null);
   const st = await getState();
   if (st.auto && st.auto.runId === runId) {
     st.auto.tabId = tabId;
@@ -788,6 +813,22 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       const s = await getState();
       await startAutoFlow(s);
     }).then(() => sendResponse({ ok: true }));
+    return true;
+  }
+
+  // App 设置页通过 URL hash 传来的自定义 3 个链接
+  if (msg.type === "setAutoUrls") {
+    enqueue(async () => {
+      const s = await getState();
+      const arr = Array.isArray(msg.urls) ? msg.urls : [];
+      const cleaned = [0, 1, 2].map(function (i) {
+        return normalizeCustomUrl(arr[i]);
+      });
+      // 保存归一化后的值（空字符串表示该位用默认）
+      s.customUrls = cleaned;
+      await saveState();
+      sendResponse({ ok: true, urls: cleaned });
+    });
     return true;
   }
 
