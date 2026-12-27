@@ -7,8 +7,16 @@ import re
 默认使用本地值如果不存在从环境变量中获取值
 """
 
+def _env_int(name, default):
+    """读取整数环境变量，缺失或非法值回退默认值"""
+    try:
+        return int(os.getenv(name) or default)
+    except (TypeError, ValueError):
+        return default
+
+
 # 阅读次数 默认 12 次（约 6 分钟，满足每日 5 分钟打卡）
-READ_NUM = int(os.getenv('READ_NUM') or 12)
+READ_NUM = _env_int('READ_NUM', 12)
 # 需要推送时可选，可选pushplus、wxpusher、telegram
 PUSH_METHOD = "" or os.getenv('PUSH_METHOD')
 # pushplus推送时需填

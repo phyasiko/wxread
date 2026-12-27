@@ -20,7 +20,11 @@ logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)-8s - 
 
 # 加密盐及其它默认值
 KEY = "3c5c8717f3daf09iop3423zafeqoi"
-COOKIE_DATA = {"rq": "%2Fweb%2Fbook%2Fread"}
+COOKIE_DATA_VARIANTS = [
+    {"rq": "%2Fweb%2Fbook%2Fread", "ql": False},
+    {"rq": "%2Fweb%2Fbook%2Fread", "ql": True},
+    {"rq": "%2Fweb%2Fbook%2Fread"},
+]
 READ_URL = "https://weread.qq.com/web/book/read"
 RENEW_URL = "https://weread.qq.com/web/login/renewal"
 FIX_SYNCKEY_URL = "https://weread.qq.com/web/book/chapterInfos"
@@ -75,26 +79,30 @@ def request_json(url, payload):
 
 
 def get_wr_skey():
-    """刷新 cookie 密钥"""
+    """刷新 cookie 密钥；轮换多套 renewal payload，优先从 response.cookies 取 wr_skey"""
     for attempt in range(1, MAX_REQUEST_ATTEMPTS + 1):
-        try:
-            response = requests.post(
-                RENEW_URL,
-                headers=headers,
-                cookies=cookies,
-                data=json.dumps(COOKIE_DATA, separators=(',', ':')),
-                timeout=REQUEST_TIMEOUT,
-            )
-            response.raise_for_status()
-            for cookie in response.headers.get('Set-Cookie', '').split(';'):
-                if "wr_skey" in cookie:
-                    return cookie.split('=')[-1][:8]
-            return None
-        except requests.RequestException as exc:
-            if attempt < MAX_REQUEST_ATTEMPTS:
-                wait = 5 * attempt
-                logger.warning("⚠️ 刷新 cookie 请求异常（第 %d/%d 次）：%s，%d 秒后重试", attempt, MAX_REQUEST_ATTEMPTS, type(exc).__name__, wait)
-                time.sleep(wait)
+        for cookie_data in COOKIE_DATA_VARIANTS:
+            try:
+                response = requests.post(
+                    RENEW_URL,
+                    headers=headers,
+                    cookies=cookies,
+                    data=json.dumps(cookie_data, separators=(',', ':')),
+                    timeout=REQUEST_TIMEOUT,
+                )
+                response.raise_for_status()
+                # 优先从 response.cookies 读取，回退解析 Set-Cookie 头
+                if 'wr_skey' in response.cookies:
+                    return response.cookies['wr_skey'][:8]
+                for cookie in response.headers.get('Set-Cookie', '').split(';'):
+                    if "wr_skey" in cookie:
+                        return cookie.split('=')[-1][:8]
+            except requests.RequestException as exc:
+                logger.warning("⚠️ 刷新 cookie 请求异常（第 %d/%d 次）：%s", attempt, MAX_REQUEST_ATTEMPTS, type(exc).__name__)
+        if attempt < MAX_REQUEST_ATTEMPTS:
+            wait = 5 * attempt
+            logger.warning("⚠️ 未获取到新密钥（第 %d/%d 次），%d 秒后重试", attempt, MAX_REQUEST_ATTEMPTS, wait)
+            time.sleep(wait)
     return None
 
 
