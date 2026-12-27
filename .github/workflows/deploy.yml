@@ -2,12 +2,12 @@ name: 观潮
 
 on:
   schedule:
-    # 每天 00:17（北京时间），刻意避开整点调度高峰，减少 GitHub 队列延迟
+    # 每天北京时间 00:17 执行
     - cron: '17 16 * * *'
-  workflow_dispatch:  # 手动触发
+  workflow_dispatch:
 
 permissions:
-  contents: write  # 仅用于写入心跳文件，保持公开仓库的定时任务不被自动停用
+  contents: write
 
 concurrency:
   group: wxread-${{ github.repository }}
@@ -16,63 +16,78 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-22.04
-    # 作业总超时不写死：GitHub 表达式不支持算术运算，无法在作业级计算 READ_NUM/2+10；
-    # 改为「阅读步骤动态超时（READ_NUM/2+5）+ 其余步骤小超时」，整次运行约 READ_NUM/2+6 分钟，控制在 READ_NUM/2+10 内
-    environment: AutoRead  # 指定环境
+    environment: AutoRead
 
     steps:
-    - name: Checkout repository
-      timeout-minutes: 2
-      uses: actions/checkout@v7
+      - name: Checkout repository
+        timeout-minutes: 2
+        uses: actions/checkout@v7
 
-    # 阅读步骤超时 = READ_NUM 次 × 每次约 30 秒（÷2 分钟）+ 5 分钟余量
-    # 例如 READ_NUM=12 -> 6 分钟阅读 + 5 = 11 分钟；READ_NUM=60 -> 30 分钟 + 5 = 35 分钟
-    - name: Calculate timeout
-      id: calc_timeout
-      timeout-minutes: 1
-      run: echo "minutes=$(( ${READ_NUM:-12} / 2 + 5 ))" >> "$GITHUB_OUTPUT"
-      env:
-        READ_NUM: ${{ vars.READ_NUM }}
+      - name: Calculate timeout
+        id: calc_timeout
+        timeout-minutes: 1
+        env:
+          READ_NUM: ${{ vars.READ_NUM }}
+        run: |
+          echo "minutes=$(( ${READ_NUM:-12} / 2 + 5 ))" >> "$GITHUB_OUTPUT"
 
-    - name: Set up Python
-      timeout-minutes: 3
-      uses: actions/setup-python@v7
-      with:
-        python-version: '3.10'
-        cache: 'pip'
+      - name: Set up Python
+        timeout-minutes: 3
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.10'
+          cache: 'pip'
 
-    - name: Install dependencies
-      timeout-minutes: 4
-      run: |
-        python -m pip install --upgrade pip
-        pip install -r requirements.txt
+      - name: Install dependencies
+        timeout-minutes: 4
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
 
-    - name: Run reading script
-      timeout-minutes: ${{ fromJSON(steps.calc_timeout.outputs.minutes) }}
-      env:
-        WXREAD_CURL_BASH: ${{ secrets.WXREAD_CURL_BASH }}
-        PUSH_METHOD: ${{ secrets.PUSH_METHOD }}
-        PUSHPLUS_TOKEN: ${{ secrets.PUSHPLUS_TOKEN }}
-        WXPUSHER_SPT: ${{ secrets.WXPUSHER_SPT }}
-        TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-        TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-        READ_NUM: ${{ vars.READ_NUM }}  # 使用 Repository Variables
-      run: python main.py
+      - name: Run reading script
+        timeout-minutes: ${{ fromJSON(steps.calc_timeout.outputs.minutes) }}
+        env:
+          WXREAD_CURL_BASH: ${{ secrets.WXREAD_CURL_BASH }}
+          PUSH_METHOD: ${{ secrets.PUSH_METHOD }}
+          PUSHPLUS_TOKEN: ${{ secrets.PUSHPLUS_TOKEN }}
+          WXPUSHER_SPT: ${{ secrets.WXPUSHER_SPT }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          READ_NUM: ${{ vars.READ_NUM }}
+        run: python main.py
 
-    # GitHub 会在公开仓库连续 60 天无提交后自动停用定时工作流；
-    # 即使阅读脚本失败也写入当天时间戳并提交，保证定时任务持续生效。
-    - name: Keep scheduled workflow active
-      timeout-minutes: 3
-      if: always()
-      run: |
-        date -u +"%Y-%m-%dT%H:%M:%SZ" > .github/heartbeat.txt
-        git config user.name "github-actions[bot]"
-        git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-        git add .github/heartbeat.txt
-        if git diff --cached --quiet; then
-          echo "heartbeat unchanged"
-        else
-          git commit -m "chore: heartbeat $(TZ=Asia/Shanghai date +%Y-%m-%d)"
-          git pull --rebase origin "${GITHUB_REF_NAME}"
-          git push origin "HEAD:${GITHUB_REF_NAME}"
-        fi
+      - name: Keep scheduled workflow active
+        timeout-minutes: 3
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          for i in 1 2 3; do
+            echo "Heartbeat update attempt $i/3"
+
+            git fetch origin "${GITHUB_REF_NAME}"
+            git reset --hard "origin/${GITHUB_REF_NAME}"
+
+            date -u +"%Y-%m-%dT%H:%M:%SZ" > .github/heartbeat.txt
+
+            git add .github/heartbeat.txt
+
+            if git diff --cached --quiet; then
+              echo "Heartbeat unchanged"
+              exit 0
+            fi
+
+            git commit -m "chore: heartbeat $(TZ=Asia/Shanghai date +%Y-%m-%d)"
+
+            if git push origin "HEAD:${GITHUB_REF_NAME}"; then
+              echo "Heartbeat updated successfully"
+              exit 0
+            fi
+
+            echo "Push failed, retrying..."
+            sleep 3
+          done
+
+          echo "Heartbeat update failed after 3 attempts"
+          exit 1
