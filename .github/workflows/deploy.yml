@@ -23,7 +23,7 @@ jobs:
     steps:
     - name: Checkout repository
       timeout-minutes: 2
-      uses: actions/checkout@v4
+      uses: actions/checkout@v5
 
     # 阅读步骤超时 = READ_NUM 次 × 每次约 30 秒（÷2 分钟）+ 5 分钟余量
     # 例如 READ_NUM=12 -> 6 分钟阅读 + 5 = 11 分钟；READ_NUM=60 -> 30 分钟 + 5 = 35 分钟
@@ -36,7 +36,7 @@ jobs:
 
     - name: Set up Python
       timeout-minutes: 3
-      uses: actions/setup-python@v5
+      uses: actions/setup-python@v6
       with:
         python-version: '3.10'
         cache: 'pip'
