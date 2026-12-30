@@ -1,0 +1,82 @@
+name: build-ios-bash-ext
+
+on:
+  push:
+    branches:
+      - extensions
+    paths:
+      - "ios-bash-ext/**"
+      - ".github/workflows/build-ios-bash-ext.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        working-directory: ios-bash-ext
+        run: xcodegen generate
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Build (unsigned)
+        working-directory: ios-bash-ext
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -project WxreadBashExt.xcodeproj \
+            -scheme WxreadBashExt \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package unsigned IPA
+        working-directory: ios-bash-ext
+        run: |
+          set -euo pipefail
+          APP="$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name 'WxreadBashExt.app' | head -1)"
+          test -n "$APP"
+          # Xcode 的 CopyPNGFile 会把 Resources/icons/*.png 扁平化拷到 appex 根目录，
+          # 而 manifest.json 引用的是 icons/iconXX.png，这里按 manifest 的目录结构补回。
+          APPEX="$APP/PlugIns/WxreadBashExtExtension.appex"
+          test -d "$APPEX"
+          rm -rf "$APPEX/icons"
+          mkdir -p "$APPEX/icons"
+          for f in Extension/Resources/icons/*.png; do
+            cp "$f" "$APPEX/icons/$(basename "$f")"
+          done
+          rm -f "$APPEX"/icon16.png "$APPEX"/icon19.png "$APPEX"/icon32.png "$APPEX"/icon38.png "$APPEX"/icon48.png "$APPEX"/icon64.png "$APPEX"/icon96.png "$APPEX"/icon128.png "$APPEX"/icon256.png "$APPEX"/icon512.png
+          rm -rf Payload
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qry WxreadBashExt-unsigned.ipa Payload
+          echo "---- IPA contents ----"
+          unzip -l WxreadBashExt-unsigned.ipa | head -80
+          echo "---- app bundle ----"
+          ls -la "$APP/PlugIns" || true
+          echo "---- icons ----"
+          ls -la "$APPEX/icons" || true
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: WxreadBashExt-unsigned-ipa
+          path: ios-bash-ext/WxreadBashExt-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14
