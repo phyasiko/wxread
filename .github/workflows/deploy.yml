@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   deploy:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-latest
     environment: AutoRead
 
     steps:
@@ -29,7 +29,14 @@ jobs:
         env:
           READ_NUM: ${{ vars.READ_NUM }}
         run: |
-          echo "minutes=$(( ${READ_NUM:-12} / 2 + 5 ))" >> "$GITHUB_OUTPUT"
+          # 与 config.py 的规则保持一致：非数字回退 12，并夹在 1~120 之间
+          n="${READ_NUM:-12}"
+          case "$n" in
+            ''|*[!0-9]*) n=12 ;;
+          esac
+          if [ "$n" -lt 1 ]; then n=1; fi
+          if [ "$n" -gt 120 ]; then n=120; fi
+          echo "minutes=$(( n / 2 + 5 ))" >> "$GITHUB_OUTPUT"
 
       - name: Set up Python
         timeout-minutes: 3

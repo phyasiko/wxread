@@ -25,11 +25,11 @@
      - `PUSH_METHOD`：可选，`pushplus` / `wxpusher` / `telegram` 三选一。
      - `PUSHPLUS_TOKEN`、`WXPUSHER_SPT`、`TELEGRAM_BOT_TOKEN`、`TELEGRAM_CHAT_ID`：按所选推送方式填写。
    - **Variables**：
-     - `READ_NUM`：可选，每次运行阅读次数（每次约 30 秒），默认 12（约 6 分钟）。
+     - `READ_NUM`：可选，每次运行阅读次数（每次约 30 秒），默认 12（约 6 分钟），有效范围 1~120，非数字回退 12。
 3. 工作流使用了 `environment: AutoRead`。如果是在自己的仓库/ Fork 中使用，请在 **Settings → Environments** 创建名为 `AutoRead` 的环境，或删除工作流中的 `environment: AutoRead` 一行。
 4. 在 **Actions** 页面选择工作流，点击 **Run workflow** 手动测试一次。
 
-> 不要把 cookie 或任何 token 写进代码提交到仓库，只放在 GitHub Secrets 中。
+> 不要把 cookie 或任何 token 写进代码提交到仓库，只放在 GitHub Secrets 中。本仓库运行不需要任何 PAT；Secrets 只在 Actions 运行时注入，脚本日志只记录异常类型，不会输出 cookie、token 或请求 URL。
 
 ## 文件说明
 

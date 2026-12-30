@@ -62,6 +62,21 @@ def check_read_num(value, expect):
     return ok
 
 
+def check_convert(name, curl, expect_headers, expect_cookies):
+    env = dict(os.environ)
+    env["WXREAD_CURL_BASH"] = curl
+    code = ("import sys, json; sys.path.insert(0, %r); import config; "
+            "print(json.dumps({'headers': config.headers, 'cookies': config.cookies}, sort_keys=True))" % REPO)
+    try:
+        out = subprocess.check_output([sys.executable, "-c", code], env=env, stderr=subprocess.DEVNULL).decode().strip()
+    except subprocess.CalledProcessError:
+        out = "<crash>"
+    expect = json.dumps({"headers": expect_headers, "cookies": expect_cookies}, sort_keys=True)
+    ok = out == expect
+    print(f"[{'PASS' if ok else 'FAIL'}] convert: {name}: got={out} expect={expect}")
+    return ok
+
+
 results = []
 
 # 场景1：接口要求 ql=True，第一套 payload(ql=False) 无 wr_skey，轮换到第二套才成功
@@ -90,10 +105,27 @@ def h4(payload):
 
 results.append(run_case("全失败返回 None", h4, None))
 
-# 场景5~7：READ_NUM 容错（默认/合法/非法）
+# 场景5~10：READ_NUM 容错与夹紧（默认/合法/非法/下限/负数/上限）
 results.append(check_read_num(None, 12))
 results.append(check_read_num("8", 8))
 results.append(check_read_num("abc", 12))
+results.append(check_read_num("0", 1))
+results.append(check_read_num("-5", 1))
+results.append(check_read_num("999", 120))
+
+# 场景11~13：curl 解析兼容双引号、--cookie / --header 长选项、反斜杠续行
+results.append(check_convert(
+    "双引号 + -H Cookie",
+    'curl "https://weread.qq.com/web/book/read" -H "Cookie: wr_skey=abc; RK=1" -H "User-Agent: test"',
+    {"User-Agent": "test"}, {"wr_skey": "abc", "RK": "1"}))
+results.append(check_convert(
+    "--cookie / --header 长选项",
+    "curl --cookie 'a=1; wr_skey=xyz' --header 'Accept: */*' 'https://weread.qq.com/web/book/read'",
+    {"Accept": "*/*"}, {"a": "1", "wr_skey": "xyz"}))
+results.append(check_convert(
+    "反斜杠续行多行 curl",
+    "curl \\\n  -H 'Cookie: wr_skey=abc' \\\n  -H 'User-Agent: test' \\\n  'https://weread.qq.com/web/book/read'",
+    {"User-Agent": "test"}, {"wr_skey": "abc"}))
 
 print("\n===", "ALL PASS" if all(results) else "SOME FAILED", "===")
 sys.exit(0 if all(results) else 1)

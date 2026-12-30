@@ -1,11 +1,16 @@
 # config.py 自定义配置,包括阅读次数、推送token的填写
 import os
-import re
+import shlex
 
 """
 可修改区域
 默认使用本地值如果不存在从环境变量中获取值
 """
+
+# 阅读次数允许范围：0/负数会让循环一次不执行却返回「成功」，过大则超出工作流超时
+READ_NUM_MIN = 1
+READ_NUM_MAX = 120
+
 
 def _env_int(name, default):
     """读取整数环境变量，缺失或非法值回退默认值"""
@@ -15,8 +20,8 @@ def _env_int(name, default):
         return default
 
 
-# 阅读次数 默认 12 次（约 6 分钟，满足每日 5 分钟打卡）
-READ_NUM = _env_int('READ_NUM', 12)
+# 阅读次数 默认 12 次（约 6 分钟，满足每日 5 分钟打卡），限制在 1~120 之间
+READ_NUM = max(READ_NUM_MIN, min(_env_int('READ_NUM', 12), READ_NUM_MAX))
 # 需要推送时可选，可选pushplus、wxpusher、telegram
 PUSH_METHOD = "" or os.getenv('PUSH_METHOD')
 # pushplus推送时需填
@@ -71,35 +76,46 @@ data = {
 
 
 def convert(curl_command):
-    """提取bash接口中的headers与cookies
-    支持 -H 'Cookie: xxx' 和 -b 'xxx' 两种方式的cookie提取
-    """
-    # 提取 headers
-    headers_temp = {}
-    for match in re.findall(r"-H '([^:]+): ([^']+)'", curl_command):
-        headers_temp[match[0]] = match[1]
+    """提取 bash 接口中的 headers 与 cookies
 
-    # 提取 cookies
+    用 shlex 解析 curl 参数，兼容单引号 / 双引号、-H/--header、-b/--cookie、
+    以及带反斜杠续行的多行 curl；Cookie 既可从 -b 也可从 -H 'Cookie: ...' 提取。
+    """
+    try:
+        tokens = shlex.split(curl_command, posix=True)
+    except ValueError:
+        tokens = curl_command.split()
+
+    headers = {}
+    cookie_string = ""
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        val = tokens[i + 1] if i + 1 < len(tokens) else ""
+        if tok in ("-H", "--header"):
+            if ":" in val:
+                key, value = val.split(":", 1)
+                key, value = key.strip(), value.strip()
+                if key.lower() == "cookie":
+                    if not cookie_string:
+                        cookie_string = value
+                elif key:
+                    headers[key] = value
+            i += 2
+            continue
+        if tok in ("-b", "--cookie"):
+            cookie_string = val
+            i += 2
+            continue
+        i += 1
+
     cookies = {}
-    
-    # 从 -H 'Cookie: xxx' 提取
-    cookie_header = next((v for k, v in headers_temp.items() 
-                         if k.lower() == 'cookie'), '')
-    
-    # 从 -b 'xxx' 提取
-    cookie_b = re.search(r"-b '([^']+)'", curl_command)
-    cookie_string = cookie_b.group(1) if cookie_b else cookie_header
-    
-    # 解析 cookie 字符串
     if cookie_string:
-        for cookie in cookie_string.split('; '):
-            if '=' in cookie:
-                key, value = cookie.split('=', 1)
-                cookies[key.strip()] = value.strip()
-    
-    # 移除 headers 中的 Cookie/cookie
-    headers = {k: v for k, v in headers_temp.items() 
-              if k.lower() != 'cookie'}
+        for cookie in cookie_string.split(";"):
+            if "=" in cookie:
+                key, value = cookie.split("=", 1)
+                if key.strip():
+                    cookies[key.strip()] = value.strip()
 
     return headers, cookies
 

@@ -2,6 +2,7 @@
 import logging
 import os
 import time
+from urllib.parse import quote
 
 import requests
 
@@ -92,7 +93,8 @@ class PushNotification:
 
     def push_wxpusher(self, content, spt):
         """WxPusher 消息推送（极简方式）"""
-        url = self.wxpusher_simple_url.format(spt, content)
+        # 内容含中文 / 空格 / 换行，必须显式 URL 编码后再拼进路径
+        url = self.wxpusher_simple_url.format(quote(spt, safe=""), quote(content, safe=""))
         for attempt in range(RETRY_ATTEMPTS):
             try:
                 response = requests.get(url, timeout=15)

@@ -95,8 +95,9 @@ def get_wr_skey():
                 if 'wr_skey' in response.cookies:
                     return response.cookies['wr_skey'][:8]
                 for cookie in response.headers.get('Set-Cookie', '').split(';'):
-                    if "wr_skey" in cookie:
-                        return cookie.split('=')[-1][:8]
+                    name, sep, value = cookie.partition('=')
+                    if sep and name.strip() == "wr_skey" and value.strip():
+                        return value.strip()[:8]
             except requests.RequestException as exc:
                 logger.warning("⚠️ 刷新 cookie 请求异常（第 %d/%d 次）：%s", attempt, MAX_REQUEST_ATTEMPTS, type(exc).__name__)
         if attempt < MAX_REQUEST_ATTEMPTS:
@@ -133,18 +134,20 @@ def refresh_cookie():
 
 def read_once(last_time):
     """构造并发送一次阅读请求，返回 (请求时间, 响应 dict)"""
-    data.pop('s', None)
-    data['b'] = random.choice(book)
-    data['c'] = random.choice(chapter)
+    # 复制一份再改，避免把 config.data 这个模块级字典越改越脏
+    payload = dict(data)
+    payload.pop('s', None)
+    payload['b'] = random.choice(book)
+    payload['c'] = random.choice(chapter)
     this_time = int(time.time())
-    data['ct'] = this_time
-    data['rt'] = this_time - last_time
-    data['ts'] = int(this_time * 1000) + random.randint(0, 1000)
-    data['rn'] = random.randint(0, 1000)
-    data['sg'] = hashlib.sha256(f"{data['ts']}{data['rn']}{KEY}".encode()).hexdigest()
-    data['s'] = cal_hash(encode_data(data))
+    payload['ct'] = this_time
+    payload['rt'] = this_time - last_time
+    payload['ts'] = int(this_time * 1000) + random.randint(0, 1000)
+    payload['rn'] = random.randint(0, 1000)
+    payload['sg'] = hashlib.sha256(f"{payload['ts']}{payload['rn']}{KEY}".encode()).hexdigest()
+    payload['s'] = cal_hash(encode_data(payload))
 
-    response_data = request_json(READ_URL, data)
+    response_data = request_json(READ_URL, payload)
     return this_time, response_data
 
 
