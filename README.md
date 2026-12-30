@@ -5,7 +5,7 @@
 | 目录 | 说明 | 构建 |
 | --- | --- | --- |
 | `edge-ext/` | Edge / Chromium 浏览器扩展源码（`wxread-bash-ext/`）及无密码压缩包 `wxread-bash-ext.zip` | 无需构建 |
-| `ios-bash-ext/` | iOS Safari 扩展 Build Bash（捕获阅读请求生成 curl） | `.github/workflows/build-ios-bash-ext.yml` |
+| `ios-buildbash/` | iOS Safari 扩展 Build Bash（捕获阅读请求生成 curl） | `.github/workflows/build-ios-bash-ext.yml` |
 
-- iOS 构建工作流在 `extensions` 分支按 `ios-bash-ext/**` 变化触发，也可在 Actions 页面 `workflow_dispatch` 手动触发。
-- `ios-bash-ext/BuildBash.ipa` 为历史留存的未签名 IPA。
+- iOS 构建工作流在 `buildbash` 分支按 `ios-buildbash/**` 变化触发，也可在 Actions 页面 `workflow_dispatch` 手动触发。
+- `ios-buildbash/BuildBash.ipa` 为历史留存的未签名 IPA。

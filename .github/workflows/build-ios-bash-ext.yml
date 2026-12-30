@@ -3,9 +3,9 @@ name: build-ios-bash-ext
 on:
   push:
     branches:
-      - extensions
+      - buildbash
     paths:
-      - "ios-bash-ext/**"
+      - "ios-buildbash/**"
       - ".github/workflows/build-ios-bash-ext.yml"
   workflow_dispatch:
 
@@ -24,14 +24,14 @@ jobs:
         run: brew install xcodegen
 
       - name: Generate Xcode project
-        working-directory: ios-bash-ext
+        working-directory: ios-buildbash
         run: xcodegen generate
 
       - name: Show Xcode version
         run: xcodebuild -version
 
       - name: Build (unsigned)
-        working-directory: ios-bash-ext
+        working-directory: ios-buildbash
         run: |
           set -euo pipefail
           xcodebuild \
@@ -47,7 +47,7 @@ jobs:
             build
 
       - name: Package unsigned IPA
-        working-directory: ios-bash-ext
+        working-directory: ios-buildbash
         run: |
           set -euo pipefail
           APP="$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name 'WxreadBashExt.app' | head -1)"
@@ -77,6 +77,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: WxreadBashExt-unsigned-ipa
-          path: ios-bash-ext/WxreadBashExt-unsigned.ipa
+          path: ios-buildbash/WxreadBashExt-unsigned.ipa
           if-no-files-found: error
           retention-days: 14
